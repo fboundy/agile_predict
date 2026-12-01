@@ -238,8 +238,6 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     # 3rd Party
     "rest_framework",
-    "crispy_forms",
-    "crispy_bootstrap5",
     # Local
     "prices",
     "api",
@@ -376,8 +374,6 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CSRF_TRUSTED_ORIGINS = ["https://*.fly.dev", "https://*.agilepredict.com"]
 
 
-CRISPY_ALLOWED_TEMPLATE_PACKS = "bootstrap5"  # new
-CRISPY_TEMPLATE_PACK = "bootstrap5"  # new
 
 GLOBAL_SETTINGS = {
     "DATASETS": {

@@ -1,7 +1,5 @@
-crispy-bootstrap5==2024.2
 dj-database-url==2.1.0
 Django==4.2.11
-django-crispy-forms==2.1
 djangorestframework==3.15.1
 environs==11.0.0
 gunicorn==22.0.0

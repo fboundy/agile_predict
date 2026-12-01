@@ -109,6 +109,6 @@ The chart UI defaults to the v2 interface (`/v2/<region>/`). Forecast comparison
 config/         Django settings, URLs, and shared utilities (data fetching, model helpers)
 prices/         Main app: models, views, forecast pipeline, management commands
 api/            REST API (forecast, accuracy, metadata endpoints)
-templates/      Jinja-style Django templates (v2 UI and classic UI)
+templates/      Jinja-style Django templates (v2 UI)
 home_assistant/ Example HA sensor and Apex chart YAML
 ```

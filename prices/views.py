@@ -19,14 +19,13 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 # Create your views here.
-from django.views.generic import FormView, TemplateView
+from django.views.generic import TemplateView
 from plotly.subplots import make_subplots
 
 from config.settings import GLOBAL_SETTINGS
 from config.utils import day_ahead_to_agile, import_agile_to_export_agile, vat_multiplier, NESO_MIN_FORECAST_ROWS
 
 from .external_forecasts import region_rows_from_g
-from .forms import ForecastForm
 from .models import (
     AgileData,
     ExternalForecast,
@@ -40,7 +39,6 @@ from .models import (
 )
 
 regions = GLOBAL_SETTINGS["REGIONS"]
-PRIOR_DAYS = 2
 logger = logging.getLogger("prices.web")
 
 _FEATURE_LABELS = {
@@ -349,21 +347,7 @@ def run_latest_agile(request):
     )
 
 
-class GlossaryView(TemplateView):
-    template_name = "base.html"
-
-
-class ColorView(TemplateView):
-    template_name = "color_mode.html"
-
-
-class ApiHowToView(TemplateView):
-    template_name = "api_how_to.html"
-
-
 class AboutView(TemplateView):
-    template_name = "about.html"
-
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         rows = []
@@ -394,8 +378,6 @@ class AboutView(TemplateView):
 
 
 class StatsView(TemplateView):
-    template_name = "stats.html"
-
     def get_context_data(self, **kwargs):
         started = time.monotonic()
         context = super().get_context_data(**kwargs)
@@ -566,7 +548,6 @@ AGILELAB_COLOR = "#CC79A7"
 
 
 class HistoryView(TemplateView):
-    template_name = "history.html"
     max_offset_days = 14
     window_options = {
         "last-week": {"label": "Last Week", "days": 7},
@@ -698,7 +679,7 @@ class HistoryView(TemplateView):
     def build_predicted_series(self, forecast_rows, start_hours, end_hours, value_attr="agile_pred"):
         predicted_by_date_time = {}
         for row in forecast_rows:
-            lead_hours = (row.date_time - row.forecast.created_at).total_seconds() / 3600
+            lead_hours = (row.date_time - row.forecast__created_at).total_seconds() / 3600
             if lead_hours < start_hours or lead_hours >= end_hours:
                 continue
             if row.date_time not in predicted_by_date_time:
@@ -899,17 +880,19 @@ class HistoryView(TemplateView):
             actual = pd.Series(dtype=float)
 
         forecast_value_attr = "day_ahead" if raw_day_ahead else "agile_pred"
+        # Named tuples, not model instances: a 14-day window is ~50k rows, and two
+        # model objects per row (row + its forecast) cost a worker ~150 MB.
         if raw_day_ahead:
             forecast_rows = list(
                 ForecastData.objects.filter(date_time__gte=start, date_time__lte=end)
-                .select_related("forecast")
                 .order_by("date_time", "-forecast__created_at")
+                .values_list("date_time", "forecast__created_at", forecast_value_attr, named=True)
             )
         else:
             forecast_rows = list(
                 AgileData.objects.filter(region=data_region, date_time__gte=start, date_time__lte=end)
-                .select_related("forecast")
                 .order_by("date_time", "-forecast__created_at")
+                .values_list("date_time", "forecast__created_at", forecast_value_attr, named=True)
             )
         predicted = self.build_predicted_series(
             forecast_rows,
@@ -939,7 +922,9 @@ class HistoryView(TemplateView):
                     region="G" if raw_day_ahead else data_region,
                     date_time__gte=start,
                     date_time__lte=end,
-                ).order_by("date_time", "-source_created_at")
+                )
+                .order_by("date_time", "-source_created_at")
+                .values_list("date_time", "source_created_at", "agile_pred", named=True)
             )
 
         # Expose raw data as instance attrs so HistoryV2View can build alternate-unit metrics
@@ -1054,372 +1039,6 @@ class HistoryView(TemplateView):
         return context
 
 
-class GraphFormView(FormView):
-    form_class = ForecastForm
-    template_name = "graph.html"
-
-    def get_form_kwargs(self):
-        kwargs = super(GraphFormView, self).get_form_kwargs()
-        kwargs["region"] = self.kwargs.get("region", "X").upper()
-        kwargs["prefix"] = "test"
-        # print(kwargs)
-        return kwargs
-
-    def update_chart(self, context, **kwargs):
-        region = context["region"]
-        if region not in regions:
-            region = "X"
-        forecasts_to_plot = kwargs.get("forecasts_to_plot")
-        days_to_plot = int(kwargs.get("days_to_plot", 7))
-        show_generation_and_demand = kwargs.get("show_generation_and_demand", True)
-        show_range = kwargs.get("show_range_on_most_recent_forecast", True)
-        show_overlap = kwargs.get("show_forecast_overlap", False)
-        show_export = kwargs.get("show_export_pricing", False)
-        raw_day_ahead = _is_raw_day_ahead_region(region)
-        if raw_day_ahead:
-            show_export = False
-            show_range = False
-        price_display = _price_display(region, show_export=show_export)
-        # print(">>> views.py | GraphFormView | update_chart")
-        # print(forecasts_to_plot)
-
-        first_forecast = Forecasts.objects.filter(id__in=forecasts_to_plot).order_by("-created_at")[0]
-        # print(f"First Forecast: {first_forecast}")
-        first_forecast_data = ForecastData.objects.filter(forecast=first_forecast).order_by("date_time")
-        forecast_start = first_forecast_data[0].date_time
-        # print(f"Forecast Start: {forecast_start}")
-        if len(first_forecast_data) >= 48 * days_to_plot:
-            forecast_end = first_forecast_data[48 * days_to_plot].date_time
-        else:
-            forecast_end = [d.date_time for d in first_forecast_data][-1]
-        plot_end = forecast_end
-
-        # print(f"Forecast End: {forecast_end}")
-        ph_qs = PriceHistory.objects.order_by("-date_time")
-        try:
-            price_start = ph_qs[48 * PRIOR_DAYS].date_time
-        except IndexError:
-            last_ph = ph_qs.last()
-            price_start = last_ph.date_time if last_ph is not None else forecast_start
-        # print(f"Price Start: {price_start}")
-
-        start = min(forecast_start, price_start)
-
-        data = []
-        p = PriceHistory.objects.filter(date_time__gte=start).order_by("-date_time")
-
-        day_ahead = pd.Series(index=[a.date_time for a in p], data=[a.day_ahead for a in p])
-        actual_price = day_ahead_to_agile(day_ahead, region=region, export=show_export).sort_index()
-        price_label = price_display["label"]
-        actual_label = price_display["actual_label"]
-
-        hover_template_time_price = price_display["hover_time_price"]
-        hover_template_price = price_display["hover_price"]
-
-        data = data + [
-            go.Scatter(
-                x=actual_price.loc[:plot_end].index.tz_convert("GB"),
-                y=actual_price.loc[:plot_end],
-                marker={"symbol": 104, "size": 1, "color": "white"},
-                mode="lines",
-                name=actual_label,
-                hovertemplate=hover_template_price,
-            )
-        ]
-
-        limit = None
-        width = 3
-        for f in Forecasts.objects.filter(id__in=forecasts_to_plot).order_by("-created_at"):
-            if raw_day_ahead:
-                d = ForecastData.objects.filter(forecast=f).order_by("date_time")
-            else:
-                d = AgileData.objects.filter(forecast=f, region=region).order_by("date_time")
-            if len(d) > 0:
-                if limit is None:
-                    d = d[: (48 * days_to_plot)]
-                    limit = d[-1].date_time
-                    # print(limit)
-                else:
-                    d = list(d.filter(date_time__lte=limit))
-                d = [row for row in d if row.date_time <= plot_end]
-
-                x = [
-                    a.date_time
-                    for a in d
-                    if a.date_time <= plot_end and (a.date_time >= actual_price.index[-1] or show_overlap)
-                ]
-                source = pd.Series(
-                    index=pd.to_datetime([a.date_time for a in d]),
-                    data=[a.day_ahead if raw_day_ahead else a.agile_pred for a in d],
-                )
-                if show_export:
-                    source = import_agile_to_export_agile(source, region=region)
-                y = [
-                    source.loc[pd.Timestamp(a.date_time)]
-                    for a in d
-                    if a.date_time <= plot_end and (a.date_time >= actual_price.index[-1] or show_overlap)
-                ]
-
-                df = pd.Series(index=pd.to_datetime(x), data=y).sort_index()
-                try:
-                    df.index = df.index.tz_convert("GB")
-                except:
-                    df.index = df.index.tz_localize("GB")
-
-                df = df.loc[actual_price.index[0] :]
-
-                data = data + [
-                    go.Scatter(
-                        x=df.index,
-                        y=df,
-                        marker={"symbol": 104, "size": 10},
-                        mode="lines",
-                        line=dict(width=width),
-                        name=f"Prediction ({pd.to_datetime(f.name).tz_localize('GB').strftime('%d-%b %H:%M')})",
-                        hovertemplate=hover_template_price,
-                    )
-                ]
-
-                if (not raw_day_ahead) and (width == 3) and (d[0].agile_high != d[0].agile_low and show_range):
-                    low_source = pd.Series(index=pd.to_datetime([a.date_time for a in d]), data=[a.agile_low for a in d])
-                    high_source = pd.Series(index=pd.to_datetime([a.date_time for a in d]), data=[a.agile_high for a in d])
-                    if show_export:
-                        low_source = import_agile_to_export_agile(low_source, region=region)
-                        high_source = import_agile_to_export_agile(high_source, region=region)
-
-                    data = data + [
-                        go.Scatter(
-                            x=df.index,
-                            y=[
-                                low_source.loc[pd.Timestamp(a.date_time)]
-                                for a in d
-                                if a.date_time <= plot_end and (a.date_time >= actual_price.index[-1] or show_overlap)
-                            ],
-                            marker={"symbol": 104, "size": 10},
-                            mode="lines",
-                            line=dict(width=1, color="red"),
-                            name="Low",
-                            showlegend=False,
-                            hovertemplate=hover_template_price,
-                        ),
-                        go.Scatter(
-                            x=df.index,
-                            y=[
-                                high_source.loc[pd.Timestamp(a.date_time)]
-                                for a in d
-                                if a.date_time <= plot_end and (a.date_time >= actual_price.index[-1] or show_overlap)
-                            ],
-                            marker={"symbol": 104, "size": 10},
-                            mode="lines",
-                            line=dict(width=1, color="red"),
-                            name="High",
-                            showlegend=False,
-                            fill="tonexty",
-                            fillcolor="rgba(255,127,127,0.5)",
-                            hovertemplate=hover_template_price,
-                        ),
-                    ]
-                width = 1
-
-        if show_generation_and_demand:
-            figure = make_subplots(
-                rows=2,
-                cols=1,
-                subplot_titles=("", "Generation and Demand"),
-                shared_xaxes=True,
-                vertical_spacing=0.1,
-            )
-
-            height = 800
-            legend = dict(orientation="h", yanchor="top", y=-0.075, xanchor="right", x=1)
-
-            f = Forecasts.objects.filter(id__in=forecasts_to_plot).order_by("-created_at")[0]
-            d = ForecastData.objects.filter(forecast=f, date_time__lte=forecast_end).order_by("date_time")
-            forecast_points = list(d)
-            logger.debug(
-                "Graph generation/demand data forecast_id=%s forecast_end=%s rows=%s",
-                f.id,
-                forecast_end,
-                len(forecast_points),
-            )
-            figure.add_trace(
-                go.Scatter(
-                    x=[a.date_time for a in forecast_points],
-                    y=[(a.demand + a.solar + a.emb_wind) / 1000 for a in forecast_points],
-                    line={"color": "cyan", "width": 3},
-                    name="Forecast National Demand",
-                ),
-                row=2,
-                col=1,
-            )
-
-            figure.add_trace(
-                go.Scatter(
-                    x=[a.date_time for a in forecast_points],
-                    y=[a.nuclear / 1000 for a in forecast_points],
-                    fill="tozeroy",
-                    line={"color": "rgba(160,160,160,1)"},
-                    fillcolor="rgba(180,180,180,0.8)",
-                    name="Forecast Nuclear",
-                ),
-                row=2,
-                col=1,
-            )
-
-            figure.add_trace(
-                go.Scatter(
-                    x=[a.date_time for a in forecast_points],
-                    y=[(a.nuclear + a.bm_wind) / 1000 for a in forecast_points],
-                    fill="tonexty",
-                    line={"color": "rgba(63,127,63)"},
-                    fillcolor="rgba(127,255,127,0.8)",
-                    name="Forecast Metered Wind",
-                ),
-                row=2,
-                col=1,
-            )
-
-            figure.add_trace(
-                go.Scatter(
-                    x=[a.date_time for a in forecast_points],
-                    y=[(a.nuclear + a.emb_wind + a.bm_wind) / 1000 for a in forecast_points],
-                    fill="tonexty",
-                    line={"color": "blue", "width": 1},
-                    fillcolor="rgba(127,127,255,0.8)",
-                    name="Forecast Embedded Wind",
-                ),
-                row=2,
-                col=1,
-            )
-
-            figure.add_trace(
-                go.Scatter(
-                    x=[a.date_time for a in forecast_points],
-                    y=[(a.nuclear + a.solar + a.emb_wind + a.bm_wind) / 1000 for a in forecast_points],
-                    fill="tonexty",
-                    line={"color": "lightgray", "width": 3},
-                    fillcolor="rgba(255,255,127,0.8)",
-                    name="Forecast Solar",
-                ),
-                row=2,
-                col=1,
-            )
-
-            h = History.objects.filter(date_time__gte=start, date_time__lte=forecast_end)
-
-            figure.add_trace(
-                go.Scatter(
-                    x=[a.date_time for a in h],
-                    y=[(a.demand + a.solar + (a.total_wind - a.bm_wind)) / 1000 for a in h],
-                    line={"color": "#aaaa77", "width": 2},
-                    name="Historic Demand",
-                ),
-                row=2,
-                col=1,
-            )
-            figure.add_trace(
-                go.Scatter(
-                    x=[a.date_time for a in h],
-                    y=[(a.total_wind + a.solar) / 1000 for a in h],
-                    line={"color": "red", "width": 2},
-                    name="Historic Solar + Wind",
-                ),
-                row=2,
-                col=1,
-            )
-            figure.update_xaxes(row=1, col=1, showticklabels=True)
-
-        else:
-            legend = dict(orientation="h", yanchor="top", y=-0.15, xanchor="right", x=1)
-            height = 400
-            figure = make_subplots(
-                rows=1,
-                cols=1,
-            )
-
-        for d in data:
-            figure.append_trace(d, row=1, col=1)
-
-        layout = dict(
-            yaxis={"title": price_display["axis_title"]},
-            margin={
-                "r": 5,
-                "t": 10,
-            },
-            legend=legend,
-            height=height,
-            template="plotly_dark",
-            hovermode="x",
-        )
-
-        figure.update_layout(**layout)
-        figure.update_layout(
-            plot_bgcolor="#212529",
-            paper_bgcolor="#343a40",
-        )
-        figure.update_yaxes(
-            title_text=price_display["axis_title"],
-            row=1,
-            col=1,
-            fixedrange=True,
-        )
-        figure.update_yaxes(
-            title_text="Power [GW]",
-            row=2,
-            col=1,
-            fixedrange=True,
-        )
-        figure.update_xaxes(
-            tickformatstops=[
-                dict(dtickrange=[None, 86000000], value="%H:%M<br>%a %d %b"),
-                dict(dtickrange=[86000000, None], value="%H:%M<br>%a %d %b"),
-            ],
-            # fixedrange=True,
-        )
-
-        context["graph"] = figure.to_html(
-            full_html=False,
-            include_plotlyjs="cdn",
-            config={
-                "modeBarButtonsToRemove": [
-                    "zoom",
-                    "pan",
-                    "select",
-                    "zoomIn",
-                    "zoomOut",
-                    "autoScale",
-                    "resetScale",
-                ]
-            },
-        )
-
-        return context
-
-    def get_context_data(self, **kwargs):
-        # print(">>>views.py | GraphFormView | get_context_data")
-        context = super().get_context_data(**kwargs)
-        # context["form2"] = OptionsForm()
-        f = Forecasts.objects.latest("created_at")
-        region = self.kwargs.get("region", "X").upper()
-        if region not in regions:
-            region = "X"
-        context["region"] = region
-        context["region_name"] = regions.get(region, {"name": ""})["name"]
-        context["is_raw_day_ahead_region"] = _is_raw_day_ahead_region(region)
-        # print(context)
-
-        context = self.update_chart(context=context, forecasts_to_plot=[f.id])
-        return context
-
-    def form_valid(self, form):
-        # print(">>>views.py | GraphFormView | form_valid")
-        # print(form.cleaned_data)
-        context = self.get_context_data(form=form)
-        context = self.update_chart(context=context, **form.cleaned_data)
-
-        return self.render_to_response(context=context)
-
-
 class V2NavMixin:
     """Injects v2 navigation context so all base.html navbar links stay within /v2/."""
 
@@ -1439,8 +1058,6 @@ class V2NavMixin:
                 "health_link": "/v2/health/" if (Path(settings.BASE_DIR) / "logs" / "uptime_monitor.log").exists() else "",
                 "costs_link": "/v2/costs/" if (Path(settings.BASE_DIR) / "logs" / "uptime_monitor.log").exists() else "",
                 "home_link": "/v2/X/",
-                "is_v2": True,
-                "classic_url": "/X/",
                 "current_page": self._nav_page,
             }
         )
@@ -2247,7 +1864,7 @@ _SUMMARY_POSITIONS = tuple(pos for pos, _ in _SUMMARY_POSITION_LABELS)
 
 
 class GraphV2View(V2NavMixin, TemplateView):
-    """Colour-coded bar chart UI — alternative to the accordion-sidebar GraphFormView."""
+    """Colour-coded bar chart UI."""
 
     def dispatch(self, request, *args, **kwargs):
         # An unrecognised region used to silently render the full national chart.
@@ -3166,7 +2783,6 @@ class GraphV2View(V2NavMixin, TemplateView):
                     include_plotlyjs="cdn",
                     config={"displayModeBar": False, "responsive": True},
                 ),
-                "classic_url": f"/{region}/",
             }
         )
         return context
@@ -3423,7 +3039,6 @@ class HistoryV2View(V2NavMixin, HistoryView):
         context["selected_metric"] = selected_metric
         context["unit_mode"] = unit_mode
         context["source_colors"] = self._source_colors
-        context["classic_url"] = "/history/X/"
         context["metrics_chart"] = self._build_metrics_chart(
             chart_metrics_table,
             chart_price_unit,
@@ -3449,7 +3064,6 @@ class StatsV2View(V2NavMixin, StatsView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["classic_url"] = "/stats"
 
         cache_key = self._extra_cache_key()
         v2_extra = cache.get(cache_key)
@@ -3968,22 +3582,12 @@ class AboutV2View(V2NavMixin, AboutView):
     template_name = "about_v2.html"
     _nav_page = "about"
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context["classic_url"] = "/about"
-        return context
-
 
 class ModelDetailV2View(V2NavMixin, TemplateView):
     template_name = "model_detail_v2.html"
     _nav_page = "about"
 
 
-class ApiHowToV2View(V2NavMixin, ApiHowToView):
+class ApiHowToV2View(V2NavMixin, TemplateView):
     template_name = "api_how_to_v2.html"
     _nav_page = "api"
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context["classic_url"] = "/api_how_to"
-        return context
