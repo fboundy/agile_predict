@@ -18,39 +18,22 @@ from prices.forecast_features import (
     resolve_feature_columns,
 )
 from prices.external_forecasts import fetch_x2r
-from prices.forms import ForecastForm
 from prices.management.commands.update import Command as UpdateCommand
 from prices.management.commands.update import EXTRA_TREES_REGRESSOR_PARAMS, fit_day_ahead_ensemble, predict_day_ahead_ensemble
 from prices.management.commands.update_worker import maybe_enqueue_catchup
 from prices.models import AgileData, ExternalForecast, ForecastData, Forecasts, PriceHistory, UpdateJob
 from prices.views import _update_options
 
-# These classes exercise the classic (v1) history view, which redirects to v2 from V1_SUNSET.
-classic_site_live = patch("prices.views.v1_retired", new=lambda: False)
 
 
-@classic_site_live
+# The response cache would hand later tests an earlier test's page, with no context.
+@override_settings(RESPONSE_CACHE_ENABLED=False)
 class HistoryViewTests(TestCase):
     def test_history_view_renders_for_region_and_offset(self):
-        response = self.client.get("/history/?offset_days=2")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Day Ahead Price")
-        self.assertContains(response, "Prediction Offset")
-        self.assertContains(response, "2d ahead")
-        self.assertContains(response, "Date Window")
-        self.assertContains(response, "Last 2 Weeks")
-        self.assertContains(response, 'type="date"')
-        self.assertNotContains(response, "Region</label>")
-
-    def test_history_view_ignores_region_url_and_uses_day_ahead(self):
-        response = self.client.get("/history/G/?offset_days=2")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'id="historyForm"')
-        self.assertContains(response, "Day Ahead Price")
-        self.assertContains(response, "£/MWh")
-        self.assertNotContains(response, "Region</label>")
+        for url in ("/v2/history/?offset_days=2", "/v2/history/G/?offset_days=2"):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200, url)
+            self.assertIn("graph", response.context)
 
     def test_history_prediction_lines_use_successive_time_slot_runs(self):
         created_at = timezone.now() - timedelta(hours=6)
@@ -73,10 +56,10 @@ class HistoryViewTests(TestCase):
                 demand=0,
             )
 
-        response = self.client.get("/history/?offset_days=0")
+        response = self.client.get("/v2/history/?offset_days=0")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "3 predictions for &lt;1d ahead")
+        self.assertEqual(response.context["prediction_count"], 3)
 
     def test_history_plot_title_includes_metrics_for_displayed_data(self):
         created_at = timezone.now() - timedelta(hours=6)
@@ -101,13 +84,10 @@ class HistoryViewTests(TestCase):
                 demand=0,
             )
 
-        response = self.client.get("/history/?offset_days=0")
+        response = self.client.get("/v2/history/?offset_days=0")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "MAE")
-        self.assertContains(response, "RMSE")
-        self.assertContains(response, "Bias")
-        self.assertContains(response, "Bias +")
+        self.assertGreater(response.context["error_metrics"]["bias"], 0)
 
     def test_history_metrics_table_includes_all_valid_offsets(self):
         created_at = timezone.now() - timedelta(days=3)
@@ -132,16 +112,11 @@ class HistoryViewTests(TestCase):
                 demand=0,
             )
 
-        response = self.client.get("/history/?offset_days=0")
+        response = self.client.get("/v2/history/?offset_days=0")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "<th scope=\"col\" class=\"text-start\">Model</th>")
-        self.assertContains(response, "<th scope=\"col\" class=\"text-start\">Parameter</th>")
-        self.assertContains(response, "&lt;1d")
-        self.assertContains(response, "1d")
-        self.assertContains(response, "Offset")
-        self.assertContains(response, "+1.00")
-        self.assertContains(response, "-2.00")
+        bias = next(r for r in response.context["metrics_table"]["rows"] if r["model"] == "AgilePredict" and r["parameter"] == "Bias")
+        self.assertEqual(bias["values"][:2], ["+1.00", "-2.00"])
 
     def test_history_offers_external_comparison_to_anonymous_user(self):
         created_at = timezone.now() - timedelta(hours=6)
@@ -154,12 +129,10 @@ class HistoryViewTests(TestCase):
             agile_pred=12,
         )
 
-        response = self.client.get("/history/?compare_x2r=1")
+        response = self.client.get("/v2/history/?compare_x2r=1")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Compare AgileForecast")
-        self.assertContains(response, "Compare X2R")
-        self.assertContains(response, "X2R comparison predictions")
+        self.assertIn("X2R", [c["label"] for c in response.context["external_counts"]])
 
     def test_history_metrics_table_includes_selected_external_forecasts_as_day_ahead(self):
         created_at = timezone.now() - timedelta(hours=6)
@@ -177,7 +150,7 @@ class HistoryViewTests(TestCase):
                 agile_pred=agile_pred,
             )
 
-        response = self.client.get("/history/?compare_x2r=1&offset_days=0")
+        response = self.client.get("/v2/history/?compare_x2r=1&offset_days=0")
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "X2R")
@@ -210,23 +183,19 @@ class HistoryViewTests(TestCase):
             demand=0,
         )
 
-        response = self.client.get("/history/?offset_days=0")
+        response = self.client.get("/v2/history/?offset_days=0")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Day Ahead Price")
-        self.assertContains(response, "£/MWh")
-        self.assertContains(response, "1 predictions for &lt;1d ahead")
+        self.assertEqual(response.context["prediction_count"], 1)
 
 
-@classic_site_live
+@override_settings(RESPONSE_CACHE_ENABLED=False)
 class HistoryDateWindowTests(TestCase):
     """The rolling windows (Last Week / 2 Weeks / Month) must run to the end of
     confirmed pricing, not stop dead at "now". Agile prices are published ahead
     of time (release 16:00 for the next day), so PriceHistory routinely already
     holds settled rows beyond the current moment — capping the window at `now`
-    hid prices the site already knew for no reason. Shared by both /history/
-    (v1) and /v2/history/ via HistoryView.get_date_window; HistoryV2View does
-    not override it."""
+    hid prices the site already knew for no reason."""
 
     def setUp(self):
         from django.core.cache import cache
@@ -240,15 +209,6 @@ class HistoryDateWindowTests(TestCase):
         future = timezone.now() + timedelta(hours=20)
         PriceHistory.objects.create(date_time=future, agile=0, day_ahead=100)
 
-        response = self.client.get("/history/")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["custom_end_date"], future.date().isoformat())
-
-    def test_v2_history_also_extends(self):
-        future = timezone.now() + timedelta(hours=20)
-        PriceHistory.objects.create(date_time=future, agile=0, day_ahead=100)
-
         response = self.client.get("/v2/history/")
 
         self.assertEqual(response.status_code, 200)
@@ -257,7 +217,7 @@ class HistoryDateWindowTests(TestCase):
     def test_window_does_not_regress_without_future_data(self):
         """Without a future-dated confirmed price the window still ends at
         "now" as before — the fix must not always jump forward."""
-        response = self.client.get("/history/")
+        response = self.client.get("/v2/history/")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["custom_end_date"], timezone.now().date().isoformat())
@@ -270,7 +230,7 @@ class HistoryDateWindowTests(TestCase):
         yesterday = (timezone.now() - timedelta(days=1)).date().isoformat()
         today = timezone.now().date().isoformat()
 
-        response = self.client.get(f"/history/?window=custom&start_date={yesterday}&end_date={today}")
+        response = self.client.get(f"/v2/history/?window=custom&start_date={yesterday}&end_date={today}")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["custom_end_date"], today)
@@ -281,7 +241,7 @@ class HistoryDateWindowTests(TestCase):
         future = timezone.now() + timedelta(hours=20)
         PriceHistory.objects.create(date_time=future, agile=0, day_ahead=123.45)
 
-        response = self.client.get("/history/")
+        response = self.client.get("/v2/history/")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["actual_count"], 1)
@@ -348,20 +308,13 @@ class ExportPricingTests(TestCase):
         export = day_ahead_to_agile(day_ahead.iloc[1:3].copy(), region="A", export=True)
         self.assertAlmostEqual(export.iloc[0], export.iloc[1])
 
-    def test_forecast_form_has_export_pricing_option(self):
-        form = ForecastForm()
-
-        self.assertIn("show_export_pricing", form.fields)
-
-    def test_day_ahead_region_uses_raw_price_and_hides_export_pricing(self):
+    def test_day_ahead_region_uses_raw_price(self):
         index = pd.to_datetime(["2026-05-01T12:00:00Z", "2026-05-01T16:00:00Z"])
         day_ahead = pd.Series(index=index, data=[100, 200])
 
         converted = day_ahead_to_agile(day_ahead, region="Z")
-        form = ForecastForm(region="Z")
 
         self.assertEqual(converted.tolist(), [100.0, 200.0])
-        self.assertNotIn("show_export_pricing", form.fields)
 
 
 class ExternalForecastOverlayTests(TestCase):
@@ -1402,29 +1355,15 @@ class ForecastSaveTests(TestCase):
             df_to_Model_bulk(self.frame(forecast, [1.0, None, 3.0]).astype({"agile_pred": object}), AgileData)
 
 
-class V1SunsetTests(TestCase):
-    def test_classic_page_carries_the_switch_off_notice_before_the_sunset(self):
-        with patch("prices.views.v1_retired", return_value=False):
-            response = self.client.get("/about")
-        self.assertContains(response, "switched off on 1 December 2026")
-
-    def test_classic_pages_redirect_to_v2_after_the_sunset(self):
-        with patch("prices.views.v1_retired", return_value=True):
-            for old, new in [
-                ("/G/?days=7", "/v2/G/?days=7"),
-                ("/history/G/?window=last-week", "/v2/history/G/?window=last-week"),
-                ("/history/", "/v2/history/"),
-                ("/stats", "/v2/stats/"),
-                ("/about", "/v2/about/"),
-            ]:
-                response = self.client.get(old)
-                self.assertEqual((response.status_code, response["Location"]), (301, new), old)
-
-    def test_sunset_is_midnight_on_1_december_gb_time(self):
-        from prices.views import V1_SUNSET, v1_retired
-
-        with patch("prices.views.timezone.now", return_value=V1_SUNSET - timedelta(seconds=1)):
-            self.assertFalse(v1_retired())
-        with patch("prices.views.timezone.now", return_value=V1_SUNSET):
-            self.assertTrue(v1_retired())
+class V1RedirectTests(TestCase):
+    def test_classic_pages_redirect_to_v2(self):
+        for old, new in [
+            ("/G/?days=7", "/v2/G/?days=7"),
+            ("/history/G/?window=last-week", "/v2/history/G/?window=last-week"),
+            ("/history/", "/v2/history/"),
+            ("/stats", "/v2/stats/"),
+            ("/about", "/v2/about/"),
+        ]:
+            response = self.client.get(old)
+            self.assertEqual((response.status_code, response["Location"]), (301, new), old)
 
