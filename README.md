@@ -22,7 +22,7 @@ Each retrain also computes [SHAP](https://github.com/shap/shap) explanations fro
 
 ## Development setup
 
-The project runs on Python with Django 4.2. Dependencies are managed with conda.
+The project runs on Python with Django 5.2 LTS. Dependencies are managed with conda.
 
 ### Prerequisites
 
