@@ -680,6 +680,11 @@ def get_latest_history(start):
 # sources (WINDFOR-DA, BMRS NDF) legitimately return far fewer rows and are exempt.
 NESO_MIN_FORECAST_ROWS = 200
 
+# Agile import is capped at 100p/kWh including VAT (Octopus AGILE-24-10-01 terms).
+# shortcut: reversing a capped price gives the day-ahead price at the cap, not the real one, so the
+# export price derived from a capped import slot is understated; store day-ahead if that ever matters.
+AGILE_IMPORT_CAP = 100
+
 
 def _neso_csv_fallback(resource_id, spec):
     """
@@ -1358,6 +1363,7 @@ def day_ahead_to_agile(df, reverse=False, region="G", export=False):
         x.loc[x["Peak"], "Out"] += peak_adder
         x["Out"] += x["Shift"]
         x["Out"] *= x["Vat"]
+        x["Out"] = x["Out"].clip(upper=AGILE_IMPORT_CAP)
 
     name = "day_ahead" if reverse else "agile"
     return x["Out"].rename(name)

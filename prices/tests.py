@@ -275,6 +275,15 @@ class ExportPricingTests(TestCase):
 
         self.assertEqual(len(agile), 2)
 
+    def test_import_price_is_capped_at_100p_but_day_ahead_region_is_not(self):
+        index = pd.to_datetime(["2026-12-01T12:00:00Z", "2026-12-01T17:00:00Z", "2026-12-01T18:00:00Z"])
+        day_ahead = pd.Series(index=index, data=[2000.0, 2000.0, float("nan")])
+
+        agile = day_ahead_to_agile(day_ahead.copy(), region="D")
+        self.assertEqual(agile.iloc[:2].tolist(), [100.0, 100.0])
+        self.assertTrue(pd.isna(agile.iloc[2]))
+        self.assertEqual(day_ahead_to_agile(day_ahead.copy(), region="Z").iloc[0], 2000.0)
+
     def test_import_conversion_follows_published_formula(self):
         # Octopus: (1 + VAT) x (multiplier x DA + peak_adder [16-19h] + shift), factors and
         # shift ex-VAT, shift (-3.34 from 2026-04-01) on every slot, VAT 0% from 2026-10-01.
