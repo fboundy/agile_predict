@@ -1,6 +1,6 @@
 dj-database-url==2.1.0
-Django==4.2.11
-djangorestframework==3.15.1
+Django==5.2.20
+djangorestframework==3.18.3
 environs==11.0.0
 gunicorn==22.0.0
 matplotlib==3.8.4
