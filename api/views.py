@@ -101,6 +101,8 @@ class AccuracyAPIView(APIView):
         # Named tuples, not model instances: 30 days of rows as model objects cost a worker ~140 MB.
         forecasts = list(forecasts.values_list("date_time", "forecast__created_at", "agile_pred", named=True))
         predicted = [forecast.agile_pred for forecast in forecasts]
+        # shortcut: export accuracy reverses capped import forecasts, so it is understated at capped
+        # slots (a few a year); pass day_ahead= per forecast as the price views do if that matters.
         if export and forecasts:
             predicted = list(import_agile_to_export_agile(
                 pd.Series(index=pd.to_datetime([forecast.date_time for forecast in forecasts]), data=predicted),

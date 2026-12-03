@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from prices.models import AgileData, Forecasts
 import pandas as pd
-from config.utils import import_agile_to_export_agile
+from config.utils import import_agile_to_export_agile, forecast_day_ahead, DAY_AHEAD_FOR
 
 
 # These are the serializers for the bulk view
@@ -15,6 +15,7 @@ class DataListSerializer(serializers.ListSerializer):
             # One conversion per region and field. Converting row by row took
             # ~150s for /api/?export=true, past gunicorn's 60s timeout.
             by_region = {}
+            day_ahead = forecast_day_ahead(items[0].forecast_id) if items else None
             for pos, item in enumerate(items):
                 by_region.setdefault(item.region, []).append(pos)
             for region, positions in by_region.items():
@@ -23,6 +24,7 @@ class DataListSerializer(serializers.ListSerializer):
                     converted = import_agile_to_export_agile(
                         pd.Series(index=index, data=[getattr(items[p], field) for p in positions]),
                         region=region,
+                        day_ahead=day_ahead[DAY_AHEAD_FOR[field]],
                     )
                     for p, value in zip(positions, converted):
                         out[p][field] = round(float(value), 4)
@@ -59,11 +61,13 @@ class FilteredListSerializer(serializers.ListSerializer):
         if self.context.get("export"):
             data = list(data)
             index = pd.to_datetime([item.date_time for item in data])
+            day_ahead = forecast_day_ahead(data[0].forecast_id, data[0].date_time, max_date) if data else None
             export_values = {}
             for field in ["agile_pred", "agile_low", "agile_high"]:
                 converted = import_agile_to_export_agile(
                     pd.Series(index=index, data=[getattr(item, field) for item in data]),
                     region=self.context["region"],
+                    day_ahead=day_ahead[DAY_AHEAD_FOR[field]] if day_ahead is not None else None,
                 )
                 for item, value in zip(data, converted):
                     export_values.setdefault(item.pk, {})[field] = round(float(value), 4)

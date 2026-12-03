@@ -557,7 +557,19 @@ class Command(BaseCommand):
             logger.info(f"Prices\n{prices}")
 
         agile = get_agile(start=start)
-        day_ahead = day_ahead_to_agile(agile, reverse=True)
+        day_ahead = agile_to_day_ahead(agile)
+
+        # Capped slots stored before agile_to_day_ahead hold the day-ahead at the cap; re-derive them once.
+        stale = prices.loc["2024-10-01":]  # AGILE-24-10-01 era; older products had other factors
+        if len(stale) > 0:
+            stale = stale[(stale["day_ahead"] - day_ahead_to_agile(stale["agile"].copy(), reverse=True)).abs() < 0.01]
+            fixed = agile_to_day_ahead(stale["agile"])
+            fixed = fixed[(fixed - stale["day_ahead"]).abs() >= 0.01]
+            for date_time, value in fixed.items():
+                PriceHistory.objects.filter(date_time=date_time).update(day_ahead=value)
+                prices.loc[date_time, "day_ahead"] = value
+            if len(fixed) > 0:
+                logger.info(f"Re-derived day-ahead for {len(fixed)} capped price slots")
 
         new_prices = pd.concat([day_ahead, agile], axis=1)
         if len(prices) > 0:
@@ -1176,6 +1188,8 @@ class Command(BaseCommand):
                             "rad",
                             "demand",
                             "day_ahead",
+                            "day_ahead_low",
+                            "day_ahead_high",
                             "day_ahead_classified",
                             "day_ahead_extra_trees",
                             "plunge_probability",

@@ -23,7 +23,10 @@ from django.views.generic import TemplateView
 from plotly.subplots import make_subplots
 
 from config.settings import GLOBAL_SETTINGS
-from config.utils import day_ahead_to_agile, import_agile_to_export_agile, vat_multiplier, NESO_MIN_FORECAST_ROWS
+from config.utils import (
+    day_ahead_to_agile, import_agile_to_export_agile, vat_multiplier, NESO_MIN_FORECAST_ROWS,
+    DAY_AHEAD_FOR, forecast_day_ahead,
+)
 
 from .external_forecasts import region_rows_from_g
 from .models import (
@@ -1981,7 +1984,7 @@ class GraphV2View(V2NavMixin, TemplateView):
                     date_time__gte=prior_gb.tz_convert("UTC"),
                     date_time__lte=end_gb.tz_convert("UTC"),
                 ).order_by("date_time").values(
-                    "date_time", "day_ahead", "demand", "solar", "emb_wind",
+                    "date_time", "day_ahead", "day_ahead_low", "day_ahead_high", "demand", "solar", "emb_wind",
                     "nuclear", "bm_wind", "dispatchable_capacity", "shap_top_features",
                 )
             )
@@ -2009,10 +2012,11 @@ class GraphV2View(V2NavMixin, TemplateView):
                     low_s = pd.Series(index=idx, data=[r.agile_low for r in ad_rows])
                     high_s = pd.Series(index=idx, data=[r.agile_high for r in ad_rows])
                     if show_export:
-                        # Apply export conversion to all three series together
-                        primary_s = import_agile_to_export_agile(primary_s, region=region)
-                        low_s = import_agile_to_export_agile(low_s, region=region)
-                        high_s = import_agile_to_export_agile(high_s, region=region)
+                        # From the forecast's own day-ahead: capped import slots can't be reversed.
+                        fd = pd.DataFrame(fd_latest_rows).set_index("date_time") if fd_latest_rows else pd.DataFrame(columns=list(DAY_AHEAD_FOR.values()))
+                        primary_s = import_agile_to_export_agile(primary_s, region=region, day_ahead=fd["day_ahead"].astype(float))
+                        low_s = import_agile_to_export_agile(low_s, region=region, day_ahead=fd["day_ahead_low"].astype(float))
+                        high_s = import_agile_to_export_agile(high_s, region=region, day_ahead=fd["day_ahead_high"].astype(float))
 
         # --- Summary statistics ---
         current_slot = now_gb.floor("30min")
@@ -2515,7 +2519,10 @@ class GraphV2View(V2NavMixin, TemplateView):
                 idx = pd.to_datetime([r.date_time for r in od_rows]).tz_convert("GB")
                 s = pd.Series(index=idx, data=[r.agile_pred for r in od_rows])
                 if show_export:
-                    s = import_agile_to_export_agile(s, region=region)
+                    s = import_agile_to_export_agile(
+                        s, region=region,
+                        day_ahead=forecast_day_ahead(fc_obj.id, fc_lower_utc, end_gb.tz_convert("UTC"))["day_ahead"],
+                    )
             older_label = pd.Timestamp(fc_obj.created_at).tz_convert("GB").strftime("%d %b %H:%M")
             add_price(go.Scatter(
                 x=s.index,
