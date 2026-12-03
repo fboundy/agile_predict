@@ -683,9 +683,12 @@ NESO_MIN_FORECAST_ROWS = 200
 
 # Agile import is capped at 95.23p/kWh ex-VAT (Octopus AGILE-24-10-01 terms: "100p including VAT",
 # i.e. 99.9915p at 5% VAT; 95.23p since VAT went to 0% on 2026-10-01). Seen exactly in Octopus's rates.
-# shortcut: reversing a capped price gives the day-ahead price at the cap, not the real one, so the
-# export price derived from a capped import slot is understated; store day-ahead if that ever matters.
+# A capped price can't be reversed to day-ahead, so export is derived from day-ahead, never from capped
+# import: see agile_to_day_ahead (actuals) and import_agile_to_export_agile(day_ahead=...) (forecasts).
 AGILE_IMPORT_CAP_EX_VAT = 95.23
+AGILE_OUTGOING_PRODUCT = "AGILE-OUTGOING-19-05-13"
+# ForecastData column each AgileData field was converted from.
+DAY_AHEAD_FOR = {"agile_pred": "day_ahead", "agile_low": "day_ahead_low", "agile_high": "day_ahead_high"}
 
 
 def _neso_csv_fallback(resource_id, spec):
@@ -1263,13 +1266,12 @@ class DataSet:
         return df, None
 
 
-def get_agile(start=pd.Timestamp("2023-07-01"), tz="GB", region="G"):
+def get_agile(start=pd.Timestamp("2023-07-01"), tz="GB", region="G", product="AGILE-24-10-01", end=None):
     start = pd.Timestamp(start).tz_convert("UTC")
-    product = "AGILE-24-10-01"
     df = pd.DataFrame()
     url = f"{OCTOPUS_PRODUCT_URL}{product}"
 
-    end = pd.Timestamp.now(tz="UTC").normalize() + pd.Timedelta("48h")
+    end = pd.Timestamp.now(tz="UTC").normalize() + pd.Timedelta("48h") if end is None else pd.Timestamp(end).tz_convert("UTC")
     code = f"E-1R-{product}-{region}"
     url = url + f"/electricity-tariffs/{code}/standard-unit-rates/"
 
@@ -1367,9 +1369,44 @@ def day_ahead_to_agile(df, reverse=False, region="G", export=False):
     return x["Out"].rename(name)
 
 
-def import_agile_to_export_agile(df, region="G"):
-    day_ahead = day_ahead_to_agile(df, reverse=True, region=region)
-    return day_ahead_to_agile(day_ahead, region=region, export=True)
+def import_agile_to_export_agile(df, region="G", day_ahead=None):
+    """Export price for the slots in ``df`` (Agile import). Pass ``day_ahead`` (the forecast's own
+    day-ahead, any index subset) wherever known: reversing a capped import price understates export."""
+    implied = day_ahead_to_agile(df, reverse=True, region=region)
+    if day_ahead is not None:
+        day_ahead = day_ahead.dropna()
+        day_ahead.index = pd.to_datetime(day_ahead.index, utc=True).tz_convert("GB")
+        implied = day_ahead.reindex(implied.index).fillna(implied)
+    return day_ahead_to_agile(implied, region=region, export=True)
+
+
+def forecast_day_ahead(forecast_id, start=None, end=None):
+    """The day-ahead (point, low, high) a forecast's Agile prices were converted from, by date_time."""
+    rows = ForecastData.objects.filter(forecast_id=forecast_id)
+    if start is not None:
+        rows = rows.filter(date_time__gte=start)
+    if end is not None:
+        rows = rows.filter(date_time__lte=end)
+    columns = list(DAY_AHEAD_FOR.values())
+    df = pd.DataFrame(list(rows.values_list("date_time", *columns)), columns=["date_time", *columns])
+    return df.set_index(pd.to_datetime(df.pop("date_time"), utc=True)).astype(float)
+
+
+def agile_to_day_ahead(agile, region="G"):
+    """Day-ahead implied by Agile import prices. A slot at the cap can't be reversed, so its
+    day-ahead comes from that day's Agile Outgoing (export, uncapped) price instead."""
+    day_ahead = day_ahead_to_agile(agile.copy(), reverse=True, region=region)
+    capped = day_ahead.index[agile.to_numpy() >= AGILE_IMPORT_CAP_EX_VAT * vat_multiplier(day_ahead.index) - 0.005]
+    for day in capped.normalize().unique():
+        try:
+            outgoing = get_agile(start=day, end=day + pd.DateOffset(days=1), region=region, product=AGILE_OUTGOING_PRODUCT)
+        except (RuntimeError, requests.RequestException):
+            logger.warning(f"No Agile Outgoing prices for {day:%Y-%m-%d}; capped slots keep the capped day-ahead")
+            continue
+        from_export = day_ahead_to_agile(outgoing, reverse=True, region=region, export=True)
+        hit = capped[capped.isin(from_export.index)]
+        day_ahead[hit] = from_export[hit]
+    return day_ahead
 
 
 def df_to_Model(df, myModel, update=False):
