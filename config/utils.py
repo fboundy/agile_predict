@@ -14,7 +14,8 @@ from django.core.management import call_command
 
 from prices.models import History, PriceHistory, Forecasts, ForecastData, AgileData
 
-OCTOPUS_PRODUCT_URL = r"https://api.octopus.energy/v1/products/"
+# Octopus moved its API here in late 2026; the old host now answers some calls with HTTP 410.
+OCTOPUS_PRODUCT_URL = r"https://api.oegb-kraken.energy/v1/products/"
 
 
 logger = logging.getLogger(__name__)
@@ -680,10 +681,11 @@ def get_latest_history(start):
 # sources (WINDFOR-DA, BMRS NDF) legitimately return far fewer rows and are exempt.
 NESO_MIN_FORECAST_ROWS = 200
 
-# Agile import is capped at 100p/kWh including VAT (Octopus AGILE-24-10-01 terms).
+# Agile import is capped at 95.23p/kWh ex-VAT (Octopus AGILE-24-10-01 terms: "100p including VAT",
+# i.e. 99.9915p at 5% VAT; 95.23p since VAT went to 0% on 2026-10-01). Seen exactly in Octopus's rates.
 # shortcut: reversing a capped price gives the day-ahead price at the cap, not the real one, so the
 # export price derived from a capped import slot is understated; store day-ahead if that ever matters.
-AGILE_IMPORT_CAP = 100
+AGILE_IMPORT_CAP_EX_VAT = 95.23
 
 
 def _neso_csv_fallback(resource_id, spec):
@@ -1282,18 +1284,15 @@ def get_agile(start=pd.Timestamp("2023-07-01"), tz="GB", region="G"):
         }
 
         r = requests.get(url, params=params, timeout=30)
-        try:
-            payload = r.json()
-        except ValueError:
-            break
-        results = payload.get("results") or []
+        r.raise_for_status()  # an error page used to look like "no prices" and crash the update later
+        results = r.json().get("results") or []
         if not results:
             break
         x = x + results
         end = pd.Timestamp(x[-1]["valid_from"]).ceil("24h")
 
     if not x:
-        return pd.Series(dtype=float, name="agile")
+        raise RuntimeError(f"Octopus returned no Agile prices from {start} ({url})")
 
     df = pd.DataFrame(x).set_index("valid_from")[["value_inc_vat"]]
     df.index = pd.to_datetime(df.index)
@@ -1362,8 +1361,7 @@ def day_ahead_to_agile(df, reverse=False, region="G", export=False):
         x["Out"] *= multiplier
         x.loc[x["Peak"], "Out"] += peak_adder
         x["Out"] += x["Shift"]
-        x["Out"] *= x["Vat"]
-        x["Out"] = x["Out"].clip(upper=AGILE_IMPORT_CAP)
+        x["Out"] = x["Out"].clip(upper=AGILE_IMPORT_CAP_EX_VAT) * x["Vat"]
 
     name = "day_ahead" if reverse else "agile"
     return x["Out"].rename(name)
