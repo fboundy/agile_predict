@@ -18,7 +18,7 @@ class Command(BaseCommand):
         agile = get_agile(start=start)
         self.stdout.write(f"Fetched Agile rows: {len(agile)}")
 
-        day_ahead = day_ahead_to_agile(agile, reverse=True)
+        day_ahead = agile_to_day_ahead(agile)
 
         new_prices = pd.concat([day_ahead, agile], axis=1)
         if len(prices) > 0:

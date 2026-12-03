@@ -10,7 +10,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
 from config.settings import GLOBAL_SETTINGS
-from config.utils import day_ahead_to_agile, df_to_Model_bulk, get_gas_ttf_history, wind_capacity_factor
+from config.utils import agile_to_day_ahead, day_ahead_to_agile, df_to_Model_bulk, import_agile_to_export_agile, get_gas_ttf_history, wind_capacity_factor
 from prices.forecast_features import (
     build_training_data,
     FEATURE_SETS,
@@ -274,6 +274,31 @@ class ExportPricingTests(TestCase):
         agile = day_ahead_to_agile(day_ahead, region="A")
 
         self.assertEqual(len(agile), 2)
+
+    def test_export_from_capped_import_uses_the_forecast_day_ahead(self):
+        # Issue #145: reversing a capped import price understated export.
+        index = pd.to_datetime(["2026-12-03T17:00:00Z", "2026-12-03T12:00:00Z"])
+        day_ahead = pd.Series(index=index, data=[500.0, 80.0])
+        agile = day_ahead_to_agile(day_ahead.copy(), region="G")
+        self.assertEqual(agile.iloc[0], 95.23)
+
+        expected = day_ahead_to_agile(day_ahead.copy(), region="G", export=True)
+        naive = import_agile_to_export_agile(agile.copy(), region="G")
+        exact = import_agile_to_export_agile(agile.copy(), region="G", day_ahead=day_ahead.iloc[:1])
+        self.assertLess(naive.iloc[0], expected.iloc[0] - 5)
+        self.assertAlmostEqual(exact.iloc[0], expected.iloc[0])
+        self.assertAlmostEqual(exact.iloc[1], expected.iloc[1], places=1)  # no day_ahead given: reversed
+
+    def test_agile_to_day_ahead_takes_capped_slots_from_agile_outgoing(self):
+        index = pd.to_datetime(["2026-12-03T17:00:00Z", "2026-12-03T12:00:00Z"]).tz_convert("GB")
+        true_day_ahead = pd.Series(index=index, data=[500.0, 80.0])
+        agile = day_ahead_to_agile(true_day_ahead.copy(), region="G")
+        outgoing = day_ahead_to_agile(true_day_ahead.copy(), region="G", export=True)
+        with patch("config.utils.get_agile", return_value=outgoing) as fetch:
+            result = agile_to_day_ahead(agile)
+        self.assertEqual(fetch.call_args.kwargs["product"], "AGILE-OUTGOING-19-05-13")
+        self.assertAlmostEqual(result.iloc[0], 500.0, places=6)
+        self.assertAlmostEqual(result.iloc[1], 80.0, places=1)
 
     def test_import_price_is_capped_at_95_23p_ex_vat_but_day_ahead_region_is_not(self):
         index = pd.to_datetime(["2026-12-01T12:00:00Z", "2026-12-01T17:00:00Z", "2026-12-01T18:00:00Z", "2026-03-01T12:00:00Z"])
