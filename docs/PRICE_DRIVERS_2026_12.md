@@ -269,6 +269,9 @@ Dev is 18% better, but only four days are covered.
 In order of evidence ÷ cost:
 
 1. **Put continental wind into prod: switch prod from `full_fr` to `full_fr_eu`.**
+   **DONE 2026-12-13: prod v164 (rollback v163)**, branch `deploy/full-fr-eu`. Migration 0056
+   backfills eu_wind_cf (last 75 days) and stores `full_fr_eu` as the default feature set, so
+   neither EasyCron nor the catch-up jobs need a parameter.
    * Evidence:
      * The Continent is the largest missing driver (§2d).
      * Dev, which has it, is the best forecaster available here: 90% of days against
