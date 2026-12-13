@@ -19,9 +19,12 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--force", action="store_true", help="Overwrite existing values")
+        parser.add_argument("--days", type=int, help="Only rows from the last N days")
 
     def handle(self, *args, **options):
         qs = ForecastData.objects.all() if options["force"] else ForecastData.objects.filter(eu_wind_cf__isnull=True)
+        if options.get("days"):
+            qs = qs.filter(date_time__gte=pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=options["days"]))
         rows = pd.DataFrame(qs.values_list("pk", "date_time"), columns=["pk", "date_time"])
         if rows.empty:
             self.stdout.write("Nothing to backfill.")
