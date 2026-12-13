@@ -1,0 +1,319 @@
+# Price drivers review, Sep – Dec 2026
+
+Asked on 13 Dec 2026: what is driving the recent high and hard-to-predict wholesale prices, what are
+commentators saying, do their claims hold up in the data, and what should change in AgilePredict?
+
+Scripts: `analysis/price_drivers_2026_12/`. All are run on the dev box, in this order:
+
+1. `extract.py` dumps dev's forecasts at 0–7 d lead, the settled prices, and the external forecasts.
+2. `fetch.py` pulls hourly data:
+   * Elexon generation by fuel, interconnector flows and national demand.
+   * ENTSO-E wind, load and day-ahead prices for FR, DE, NL and BE.
+   * TTF and EURGBP closes.
+3. `drivers.py`, `compare.py`, `correct.py` and `persist.py` run the tests.
+
+Data dumps are in `data/` (gitignored).
+
+Units: £/MWh day-ahead unless marked p/kWh (Agile G import, VAT 0% since 1 Oct).
+
+* "Gas + carbon" is TTF in £ plus £14.4/MWh thermal, which is 0.184 t/MWh × (UKA ~£60 + carbon price support £18).
+* "Heat rate" is price ÷ (gas + carbon). About 2.0 means a 50%-efficient CCGT sets the price.
+* "Residual demand" is national demand (ND) − transmission wind − nuclear, from Elexon actuals.
+
+## 1. What the commentators say
+
+| claim | who | sources |
+|---|---|---|
+| Gas sets the price almost every half hour. Nov day-ahead averaged £200 and never fell below £130 | Modo Energy | [Modo, Nov 2026 BESS](https://modoenergy.com/research/gb-bess-revenues-november-2026-balancing-mechanism-bids-dunkelflaute-virtual-bmus) |
+| Gas is expensive: TTF peaked at €104.6 on 31 Oct–1 Nov | trade press, GECF | [AleaSoft](https://aleasoft.com/gas-exceeds-100-electricity-markets-highs-winter/), [FinScans](https://finscans.com/news/2026/11/24/european-gas-prices-surge-163-as-cold-snap-strains-low) |
+| — causes: Strait of Hormuz LNG risk, Qatari LNG repairs, Norwegian outages | same as above | same as above |
+| — EU storage 63–69% against an 89% five-year average | same as above | same as above |
+| Low wind and cold weather cause the spikes: £327 on 2 Dec, wind at 0.7 GW on 9 Nov | market reports, Modo | [Smarter Business 9 Dec](https://smarterbusiness.co.uk/market-reports/uk-energy-market-report-09-december-2026/), [tafs.uz](https://tafs.uz/en/2026/12/04/european-wholesale-electricity-prices-hit-four-year-highs-amid-cold-snap-and-wind-lull) |
+| Grid strain: 10 Electricity Margin Notices on 24–27 Nov | NESO, Montel, Modo | [IBTimes](https://www.ibtimes.co.uk/neso-electricity-margin-notices-scottish-grid-constraint-1835636), [Modo EMN](https://modoenergy.com/research/gb-electricity-margin-notices-november-2026-balancing-costs-gas-constraints-bess) |
+| — cause: Scottish boundary constraints, not a national shortage | Montel, Modo | same as above |
+| Cold, calm continent: continental prices above GB, widest gap since Nov 2022 | Modo | [Modo EMN](https://modoenergy.com/research/gb-electricity-margin-notices-november-2026-balancing-costs-gas-constraints-bess) |
+| UK nuclear outages | market roundups | [tilt.now](https://tilt.now/news/story/2026-12-03-uk-wholesale-power-prices-hit-highest-since-2022-as-59pyh4iamcz57ix3xolpylmb8). No dated Nov 2026 outage report found |
+| Carbon: UK allowances rising towards EU levels (linking agreed; UKA ~£59–65) | S&P, Energy Aspects | [S&P](https://www.spglobal.com/energy/en/news-research/latest-news/energy-transition/092926-uk-carbon-prices-surge-on-burnham-eu-summit-pledge), [Energy Aspects](https://www.energyaspects.com/resources/insights/eu-uk-ets-linkage-carbon-prices) |
+| French wind decides whether a windy GB night goes cheap | an Agile user (this session) | Tested below (§2f) |
+
+## 2. Testing the claims (`drivers.py`)
+
+### 2a. Month by month
+
+| month | price | min | p95 | sd | gas £/MWh th | heat rate | GB wind | ND | nuclear | resid. demand | CCGT | net import | cont. wind | cont. load | cont. price | GB − cont. |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sep | 134 | −6 | 207 | 59 | 64.7 | 1.88 | 9.2 | 23.4 | 3.8 | 10.4 | 6.4 | 1.3 | 23.0 | 117 | 129 | +4 |
+| Oct | 146 | −17 | 223 | 57 | 73.1 | 1.83 | 9.7 | 26.1 | 4.5 | 11.8 | 7.4 | 1.7 | 31.1 | 123 | 144 | +2 |
+| Nov | 200 | 140 | 274 | 39 | 73.4 | 2.15 | 8.2 | 32.1 | 5.0 | 18.9 | 13.9 | 2.1 | 29.9 | 140 | 189 | +11 |
+| Dec 1–12 | 204 | 89 | 337 | 76 | 66.0 | 2.27 | 9.3 | 32.1 | 4.2 | 18.6 | 15.6 | 0.0 | 26.8 | 152 | 219 | −15 |
+
+* **The jump from October to November was not gas.** Gas was flat from October to November and is
+  lower in December. Price rose £54 because residual demand rose 7 GW. National demand was up 6 GW
+  (winter) while wind was no higher. Gas explains why this winter is dearer than last (TTF is up about
+  160% on the year), not the step within the season.
+* **Nuclear is not it.** Output was higher in November than in September. December is 0.8 GW lower.
+* **Carbon is small.** £5/t on UKA is about £2/MWh on a CCGT.
+
+### 2b. Who sets the price: share of hours by heat rate
+
+| month | below gas (<1.6) | CCGT (1.6–2.3) | peaker (2.3–3) | scarcity (>3) |
+|---|---|---|---|---|
+| Sep | 30% | 54% | 14% | 1% |
+| Oct | 32% | 54% | 13% | 0% |
+| Nov | 1% | 63% | 28% | 8% |
+| Dec | 2% | 50% | 27% | 20% |
+
+**Confirmed: gas sets the price.** The hours cheaper than gas went from 30% to 1–2% in November. Those
+are the cheap Agile slots, and they disappeared. In December, a fifth of hours priced at more than three
+times the cost of gas.
+
+### 2c. Once gas is divided out, the price curve barely moves between months
+
+Median heat rate by residual demand. Bins with at least 23 hours:
+
+| residual demand (GW) | Sep | Oct | Nov | Dec |
+|---|---|---|---|---|
+| 0–10 | 1.51 | 1.41 | 1.87 | 1.82 |
+| 10–14 | 1.98 | 1.84 | 1.95 | 1.99 |
+| 14–18 | 2.08 | 2.02 | 2.06 | 2.15 |
+| 18–22 | 2.31 | 2.27 | 2.22 | 2.29 |
+| 22–26 | 2.71 | 2.45 | 2.36 | 2.51 |
+| 26–30 | — | 2.66 | 2.78 | 3.25 |
+| 30–40 | — | — | 3.06 | 4.36 |
+
+* **Between 10 and 26 GW of residual demand the curve hardly moves.** The system has moved up the same curve.
+* **The two ends do move:**
+  * Low-residual hours no longer go cheap in winter (1.4–1.5 → 1.8–1.9).
+  * The scarcity end steepened in December. Both ends match what happened on the Continent (§2d).
+
+### 2d. How much does each driver explain? (hourly R²)
+
+| model | R² price | R² heat rate |
+|---|---|---|
+| gas | 0.03 | |
+| residual demand | 0.65 | 0.62 |
+| + gas | 0.65 | |
+| + continental wind | 0.68 | 0.66 |
+| + continental load and wind | 0.70 | 0.67 |
+| + **continental price** (not usable as a feature; shows the size of the gap) | **0.88** | **0.85** |
+
+R² of heat rate by month:
+
+| model | Sep | Oct | Nov | Dec |
+|---|---|---|---|---|
+| residual demand | 0.61 | 0.59 | 0.56 | 0.51 |
+| + continental wind | 0.62 | 0.71 | 0.58 | 0.55 |
+| + continental residual load (load − wind) | 0.61 | 0.66 | 0.63 | 0.59 |
+| + continental price | 0.88 | 0.82 | 0.78 | 0.89 |
+
+* **The Continent is the biggest driver the model doesn't fully see.** Adding the continental price
+  lifts R² by 0.2–0.4. Continental wind and load recover 15–20% of that over the whole period; by
+  month the share ranges from almost none (September) to about half (October).
+* In November and December, continental *residual load* beats continental wind alone. That is cold
+  weather, as the commentators say.
+* Nuclear adds nothing.
+
+### 2e. The link with the Continent
+
+| month | corr GB vs continent | GB above continent | mean GB − continent | corr spread vs net imports |
+|---|---|---|---|---|
+| Sep | 0.89 | 53% | +4 | 0.60 |
+| Oct | 0.90 | 54% | +2 | 0.63 |
+| Nov | 0.81 | 61% | +11 | 0.68 |
+| Dec | 0.94 | 38% | −15 | 0.32 |
+
+* **Modo's "continent above GB" is true for December, and for some days of 24–27 Nov.** It is not true
+  of November as a whole: GB was dearer in 61% of hours.
+* December is the month when the Continent dragged GB up.
+
+### 2f. Named days
+
+| day | price | peak | GB wind (min) | ND | max resid. demand | cont. wind | cont. price | note |
+|---|---|---|---|---|---|---|---|---|
+| 6 Nov | 236 | 313 | 2.8 (1.4) | 31.6 | 31.4 | 17.0 | 231 | GB-only lull |
+| 9 Nov | 255 | 410 | 0.7 (0.3) | 32.3 | 34.8 | 8.9 | 282 | GB and continent calm |
+| 24 Nov (EMN) | 195 | 231 | 14.7 (11.2) | 35.1 | 21.8 | 19.0 | 207 | windy; net export 3.7 GW |
+| 27 Nov (EMN) | 226 | 297 | 12.9 (9.4) | 35.8 | 28.7 | 20.7 | 248 | |
+| 3 Dec | 338 | **640** | 4.4 (0.0) | 34.2 | 37.2 | **6.3** | **380** | calm across northwest Europe |
+
+* **EMN days were ordinary day-ahead days.** The price on 24–27 Nov fits its residual demand. The
+  constraints were handled in the balancing mechanism (Modo: "the national day-ahead market scheduled
+  exports … as if it could"). The October review reached the same conclusion: constraints don't move
+  the day-ahead price.
+* **The spikes are calm across all of northwest Europe, not just in GB.** On 3 Dec continental wind was
+  6.3 GW against a 27–31 GW monthly mean.
+* **French wind:** tested on 44 windy GB nights earlier in this session.
+  * It is the weakest neighbour at sorting cheap nights from dear ones. AUC = the chance it puts a cheap night above a dear one; 0.5 is a coin toss:
+
+    | signal | AUC |
+    |---|---|
+    | GB residual demand | 0.92 |
+    | German wind | 0.85 |
+    | French wind | 0.60 |
+
+  * Since 27 Oct, windy GB nights had the same French wind as before (7.3 vs 7.0 GW) but 5.4 GW more
+    demand.
+
+## 3. Why prices have been hard to forecast (`drivers.py` §G–H, `compare.py`, `persist.py`)
+
+Dev's issued forecasts (`full_fr_eu`) at 2–4 d lead:
+
+| month | slots | RMSE | bias | sd of actual | corr | naive RMSE | skill vs naive |
+|---|---|---|---|---|---|---|---|
+| Oct | 5,738 | 54.2 | −3.2 | 71.4 | 0.66 | 97.4 | 0.44 |
+| Nov | 14,400 | 29.2 | −4.3 | 38.9 | 0.69 | 38.3 | 0.24 |
+| Dec 1–13 | 5,932 | 62.5 | +3.8 | 76.7 | 0.58 | 93.1 | 0.33 |
+
+Naive = the same clock time on the last day whose price was known at issue.
+
+**November was easy and December is hard.** In November gas set a narrow band. December has
+scarcity hours and a pan-European wind lull. December's correlation (0.58) is the lowest of the three
+months.
+
+**Most of the error is the day's level, not its shape.** The day-level part (the RMSE of each forecast's
+daily mean error) is about 85% of mean squared error in October, 53% in November and 67% in December.
+
+**What explains each day's level miss?** 325 (forecast, target day) pairs, Oct – Dec:
+
+| driver | corr with daily bias | R² alone |
+|---|---|---|
+| GB wind forecast error (`bm_wind` vs metered) | −0.19 | 0.04 |
+| demand forecast error | +0.13 | 0.02 |
+| gas move since the training window | −0.22 | 0.05 |
+| gas move between issue and target | +0.06 | 0.00 |
+| **continental wind (actual)** | **+0.53** | |
+| all three GB/gas terms together | | 0.06 |
+| all three + continental wind | | **0.37** |
+
+* **The daily miss follows continental wind.** When the Continent is windy, dev forecasts too high; when
+  it is calm, too low.
+* This is true even though dev has `eu_wind_cf`. The bias correlates +0.41 with that forecast itself,
+  and `eu_wind_cf` tracks actual continental wind at r = 0.84 at 2–4 d.
+* So the model under-uses the signal it has, and there is extra error from the continental wind forecast
+  (r 0.35 with the part of continental wind it missed).
+
+**A quick fix doesn't work (`correct.py`).** A walk-forward daily-bias correction on `eu_wind_cf`, fitted
+only on days settled before each issue day, makes things worse:
+
+| | before | after |
+|---|---|---|
+| daily-level RMSE, all | 34.4 | 37.5 |
+| October | 51.9 | 20.4 |
+| November | 21.2 | 31.8 |
+| December | 51.0 | 50.7 |
+
+The relationship isn't stable from regime to regime. The same holds for residual demand (34.4 → 38.0).
+Don't patch it after the fact.
+
+**3 Dec (£644 peak) at 2–4 d:**
+
+| | at 2–4 d | actual |
+|---|---|---|
+| dev forecast peak | £254–279 | £644 |
+| GB wind forecast | 4.9 GW | 4.4 GW |
+| `eu_wind_cf` | 0.10–0.26 (lowest of the period) | |
+| NESO surplus | 3.6–5.2 GW | |
+
+The inputs were right and they flagged the day. The model can't produce a price it hasn't seen: the
+60-day window's maximum was £410 (9 Nov). This is the extreme-range limit found in the November review
+(§13), and it remains with the longer window ruled out.
+
+**Lagged continental premium (`persist.py`).** Today's unexplained GB price correlates 0.25–0.28 with
+the continental premium 2–3 days earlier. The continental price for D+1 is known when a D+2 to D+4
+forecast is made, so it would be usable as a lagged feature. The signal is small.
+
+### Against other forecasters (Agile G p/kWh, 2–4 d, one forecast per source per issue day, common slots)
+
+| | RMSE | MAE | bias | corr |
+|---|---|---|---|---|
+| dev (`full_fr_eu`) | **7.83** | **5.22** | +0.64 | **0.79** |
+| X2R | 10.31 | 6.79 | −4.24 | 0.68 |
+| agileforecast.co.uk | 14.20 | 11.49 | +7.31 | 0.60 |
+
+* Target days 15 Nov – 13 Dec; 2,487 slot pairs.
+* Dev beat agileforecast.co.uk on 90% of the 29 days and X2R on 62%.
+* `ExternalForecast` source `agileforecast` is agileforecast.co.uk, a third party, **not prod**.
+
+**Dev vs prod (`full_fr`).** Prod's forecasts aren't stored anywhere this review can reach; its API
+serves the last 20 runs only. On 10–13 Dec (350 slot pairs):
+
+| | RMSE p/kWh | bias | corr |
+|---|---|---|---|
+| dev | 7.10 | +6.31 | 0.93 |
+| prod | 8.71 | +7.23 | 0.90 |
+
+Dev is 18% better, but only four days are covered.
+
+**Live shadow test status (§15 of FORECAST_REVIEW_2026_11), 13 Dec:**
+
+| | value |
+|---|---|
+| runs | 149 |
+| target days | 31 |
+| tight days | 11 (budget 10, met) |
+| low days | **0 (budget 5)** |
+
+| | RMSE | days won | tight-evening MAE | tight days won |
+|---|---|---|---|---|
+| base | 45.25 | | 74.6 | |
+| + residual demand | 43.84 | 45% | 75.4 | 45% |
+| + surplus | 44.15 | 48% | 75.2 | 45% |
+| both | 43.75 | 45% | 78.7 | 36% |
+
+* RMSE is 3% better, but the candidates win fewer than half the days and are worse on tight evenings.
+  All three fail so far.
+* With almost no hours below gas cost in winter (§2b), the low-day budget may not be met before spring.
+
+## 4. Recommendations
+
+In order of evidence ÷ cost:
+
+1. **Put continental wind into prod: switch prod from `full_fr` to `full_fr_eu`.**
+   * Evidence:
+     * The Continent is the largest missing driver (§2d).
+     * Dev, which has it, is the best forecaster available here: 90% of days against
+       agileforecast.co.uk, 62% against X2R, and −18% against prod on the four days that can be
+       compared.
+   * Prod already collects `eu_wind_cf` (v155, 30 Oct). What's needed:
+     * Run `backfill_eu_wind` on prod, so the 60-day window has no nulls before 30 Oct.
+     * Add `feature_set=full_fr_eu` to the EasyCron URLs.
+     * Close the catch-up gap: `update_worker` catch-up jobs run without `feature_set`.
+2. **Start storing prod's own forecasts on dev** (an `ExternalForecast` source that polls
+   `agilepredict.com/api/G/`). Without it, every dev-vs-prod comparison rests on the last five days.
+3. **Test continental residual load (load − wind) as a shadow candidate on dev.** It beat continental wind
+   alone in Nov and Dec (§2d). Two possible sources:
+   * Open-Meteo temperature at the existing `EU_WIND_POINTS`, turned into heating degree hours. This
+     reuses the current fetch.
+   * ENTSO-E's week-ahead load forecast (A65 / A31) for FR, DE, NL and BE. Check how far ahead it is
+     published before relying on it.
+
+   Score it under the same fixed rule as §15.
+4. **Make the band depend on system state** (November candidate 4). Use `eu_wind_cf` as well as the
+   NESO surplus.
+   * The 3 Dec inputs flagged the day; the model can't produce the size.
+   * Widening the upper band when both are low tells users about the risk without pretending to
+     predict £644.
+5. **Decide what to do with the shadow test's low-tail budget.** At this time of year it may not fill
+   before March or April. The options are to wait, or to judge the candidates on the other three
+   measures. On those, all three candidates currently fail. This is the owner's call: the rule says
+   no re-scoring on a new metric.
+
+Not recommended, with the reason:
+
+* **Gas features beyond `gas_ttf`:** gas explains about 5% of the daily misses and was flat
+  October → December.
+* **A gas-normalised target:** it only paid with a long window, which is ruled out.
+* **Nuclear, carbon, network constraints or EMN features:** no effect on the day-ahead price (§2a, §2f).
+* **More French wind:** the weakest of the neighbours (§2f). `eu_wind_cf` already covers France.
+* **An after-the-fact daily bias correction:** worse when tested walk-forward (§3).
+* **The lagged continental premium as a feature:** usable but small (r 0.25–0.28). Revisit only if
+  candidate 3 fails.
+
+### Caveats
+
+* Actuals are Elexon metered data, not unconstrained wind. Heat rate uses TTF, not NBP, which differ by
+  about 0.06 p/kWh in 2026. Carbon is a flat £78/t.
+* Danish wind is missing from ENTSO-E after 4 Nov, so "continental" here means FR, DE, NL and BE.
+* Dev's forecasts start 18 Sep; the 2–4 d tables start in October.
+* Commentator sources are mostly secondary market roundups. The Modo pieces are partly paywalled, so
+  only their summaries were read.
