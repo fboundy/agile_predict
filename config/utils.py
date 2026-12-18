@@ -775,6 +775,12 @@ def _neso_csv_fallback(resource_id, spec):
         return pd.DataFrame(), str(exc)[:80]
 
 
+def combine_demand(demand):
+    """Mean of Elexon NDF and NESO's 14-day demand forecast per slot. Elexon NDF publishes 0 for
+    some slots (Dec 2026); averaged in, a 0 halved demand or zeroed it where NESO had no value yet."""
+    return demand.where(demand > 0).mean(axis=1).interpolate().bfill()
+
+
 def get_latest_forecast():
     ndf_from = pd.Timestamp.now().normalize().strftime("%Y-%m-%d")
     ndf_to = (pd.Timestamp.now().normalize() + pd.Timedelta("24h")).strftime("%Y-%m-%d")
@@ -917,7 +923,7 @@ def get_latest_forecast():
 
     demand_cols = ["demand", "NATIONALDEMAND"]
     if all([c in df.columns for c in demand_cols]):
-        df["demand"] = df[demand_cols].mean(axis=1)
+        df["demand"] = combine_demand(df[demand_cols])
         df.drop(["NATIONALDEMAND"], axis=1, inplace=True)
         missing_cols = []
     elif "NATIONALDEMAND" not in df.columns:
