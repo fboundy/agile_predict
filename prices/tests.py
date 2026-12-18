@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pandas as pd
 from django.contrib.auth.models import Group, Permission, User
 from django.core.management import call_command
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from config.settings import GLOBAL_SETTINGS
@@ -1402,3 +1402,12 @@ class V1RedirectTests(TestCase):
             response = self.client.get(old)
             self.assertEqual((response.status_code, response["Location"]), (301, new), old)
 
+
+
+class CombineDemandTests(SimpleTestCase):
+    def test_zero_from_one_source_is_ignored_and_gaps_interpolated(self):
+        from config.utils import combine_demand
+
+        idx = pd.date_range("2026-12-19 20:00", periods=4, freq="30min", tz="UTC")
+        demand = pd.DataFrame({"demand": [30000, 0, 0, 28000], "NATIONALDEMAND": [None, None, 29000, 28000]}, index=idx)
+        self.assertEqual(combine_demand(demand).tolist(), [30000, 29500, 29000, 28000])
