@@ -351,3 +351,6 @@ Continental load is a weekly-CV ridge model of Open-Meteo's as-forecast temperat
 (19-point CF) + `eu_temp` (mean temperature, 7 centres), backfilled at 1 d lead over the training
 window. The tree model combines them with the time features rather than a fixed residual-load formula.
 Scored by `shadow_score.py` with the unchanged rule, on runs that carry it only.
+
+First live run (20 Dec 10:15): `eu_inputs` saved for all 558 slots; mean 143.2 vs base 143.3 £/MWh,
+wider spread (sd 24.2 vs 21.3, max 235 vs 217), correlation 0.991 with base.
