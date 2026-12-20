@@ -194,6 +194,8 @@ SHADOW_EXTRAS = {
     "resid": ["resid_demand"],
     "surplus": ["opmr_national_surplus"],
     "resid_surplus": ["resid_demand", "opmr_national_surplus"],
+    # continental demand (via temperature) and a denser wind grid (docs/PRICE_DRIVERS_2026_12.md §5)
+    "eu_inputs": ["eu_wind_grid", "eu_temp"],
 }
 
 
@@ -1234,7 +1236,7 @@ class Command(BaseCommand):
                             "day_ahead_extra_trees",
                             "plunge_probability",
                             "shap_top_features",
-                            *[c for c in ("gas_availability", "fr_nuclear", "dispatchable_capacity", "opmr_national_surplus", "melngc_margin", "fr_wind", "fr_rad", "eu_wind_cf") if c in fc.columns],
+                            *[c for c in ("gas_availability", "fr_nuclear", "dispatchable_capacity", "opmr_national_surplus", "melngc_margin", "fr_wind", "fr_rad", "eu_wind_cf", "eu_wind_grid", "eu_temp") if c in fc.columns],
                         ]
                     ]
 

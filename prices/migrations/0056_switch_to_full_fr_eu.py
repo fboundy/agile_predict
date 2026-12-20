@@ -11,7 +11,7 @@ def forwards(apps, schema_editor):
     job = UpdateJob.objects.filter(job_type="update").order_by("-requested_at").first()
     if job is None:  # fresh database (tests): nothing to switch
         return
-    call_command("backfill_eu_wind", days=75)
+    call_command("backfill_eu_wind", days=75, field=["eu_wind_cf"])  # later fields need later migrations
     job.options["feature_experiment"] = {
         "date": timezone.now().isoformat(),
         "feature_set": "full_fr_eu",

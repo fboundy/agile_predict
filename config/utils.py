@@ -238,6 +238,12 @@ def get_open_meteo_fr_weather(start=None, end=None):
 # NW-Europe wind belt (N Germany ×2, German Bight, NL, DK, Belgian coast, N France): where the
 # continental wind fleet GB couples to sits. See docs/FORECAST_REVIEW_2026_10.md.
 EU_WIND_POINTS = [(53.6, 9.3), (54.6, 9.2), (54.4, 6.6), (52.9, 5.6), (56.0, 8.6), (51.5, 2.8), (50.2, 2.8)]
+# Denser grid over the onshore/offshore fleets of DE, NL, BE, FR. At 2-3 d lead it tracks ENTSO-E
+# actual wind at r 0.93 vs 0.75 for the 7 points (analysis/price_drivers_2026_12/inputs.py).
+EU_WIND_GRID = EU_WIND_POINTS + [(52.4, 12.5), (53.0, 11.0), (51.8, 8.5), (49.8, 8.0), (53.3, 7.3), (49.5, 3.5),
+                                 (48.3, 1.5), (47.5, -1.5), (50.5, 4.5), (52.0, 14.0), (54.2, 12.0), (50.9, 10.0)]
+# Population centres (Paris, Lyon, Ruhr, Berlin, Munich, Randstad, Brussels): temperature drives continental load.
+EU_TEMP_POINTS = [(48.86, 2.35), (45.76, 4.84), (51.4, 7.0), (52.52, 13.4), (48.14, 11.58), (52.2, 4.6), (50.85, 4.35)]
 
 
 def wind_capacity_factor(speed):
@@ -246,16 +252,16 @@ def wind_capacity_factor(speed):
     return np.where(speed >= 25, 0.0, np.clip((speed**3 - 27) / (12**3 - 27), 0, 1))
 
 
-def get_open_meteo_eu_wind(url="https://api.open-meteo.com/v1/forecast", variable="wind_speed_100m", **params):
+def get_open_meteo_mean(points, variable, name, transform=None, url="https://api.open-meteo.com/v1/forecast", **params):
     """
-    Mean wind capacity factor over EU_WIND_POINTS from ECMWF IFS 100 m wind, as a 30-min Series
-    named eu_wind_cf. Default is the live forecast (~14.4 d); backfill passes the previous-runs
-    URL, a *_previous_dayN variable and start_date/end_date.
+    Mean over points of an ECMWF IFS hourly variable (optionally transformed per point), as a 30-min
+    Series. Default is the live forecast (~14.4 d); backfill passes the previous-runs URL, a
+    *_previous_dayN variable and start_date/end_date.
     """
     try:
         resp = requests.get(url, params={
-            "latitude":  ",".join(str(lat) for lat, _ in EU_WIND_POINTS),
-            "longitude": ",".join(str(lon) for _, lon in EU_WIND_POINTS),
+            "latitude":  ",".join(str(lat) for lat, _ in points),
+            "longitude": ",".join(str(lon) for _, lon in points),
             "hourly": variable,
             # One model for the whole horizon: best_match switches ICON → GFS at ~7 d.
             "models": "ecmwf_ifs025",
@@ -267,12 +273,25 @@ def get_open_meteo_eu_wind(url="https://api.open-meteo.com/v1/forecast", variabl
         resp.raise_for_status()
         locations = resp.json()
         times = pd.to_datetime(locations[0]["hourly"]["time"], unit="s", utc=True)
-        speeds = pd.DataFrame({i: loc["hourly"][variable] for i, loc in enumerate(locations)}, index=times)
-        cf = pd.DataFrame(wind_capacity_factor(speeds), index=times).mean(axis=1).dropna()
-        return cf.resample("30min").interpolate(method="time").rename("eu_wind_cf")
+        values = pd.DataFrame({i: loc["hourly"][variable] for i, loc in enumerate(locations)}, index=times)
+        if transform is not None:
+            values = pd.DataFrame(transform(values), index=times)
+        return values.mean(axis=1).dropna().resample("30min").interpolate(method="time").rename(name)
     except Exception:
-        logger.exception("Open-Meteo EU: failed to fetch continental wind")
-        return pd.Series(dtype=float, name="eu_wind_cf")
+        logger.exception("Open-Meteo: failed to fetch %s", name)
+        return pd.Series(dtype=float, name=name)
+
+
+def get_open_meteo_eu_wind(url="https://api.open-meteo.com/v1/forecast", variable="wind_speed_100m", **params):
+    """Mean wind capacity factor over EU_WIND_POINTS from ECMWF 100 m wind (eu_wind_cf)."""
+    return get_open_meteo_mean(EU_WIND_POINTS, variable, "eu_wind_cf", wind_capacity_factor, url, **params)
+
+
+# Continental inputs for the eu_inputs shadow candidate: field -> (points, live variable, transform)
+EU_INPUTS = {
+    "eu_wind_grid": (EU_WIND_GRID, "wind_speed_100m", wind_capacity_factor),
+    "eu_temp": (EU_TEMP_POINTS, "temperature_2m", None),
+}
 
 
 def _parse_entsoe_qty(xml_text):
@@ -1027,6 +1046,9 @@ def get_latest_forecast():
     eu_wind = get_open_meteo_eu_wind()
     # shortcut: ECMWF ends ~14.4 d ahead, so the last hours of a 14 d frame repeat the final value (nearest); fill from GFS if that tail matters.
     df["eu_wind_cf"] = eu_wind.reindex(df.index, method="nearest") if not eu_wind.empty else np.nan
+    for field, (points, variable, transform) in EU_INPUTS.items():
+        series = get_open_meteo_mean(points, variable, field, transform)
+        df[field] = series.reindex(df.index, method="nearest") if not series.empty else np.nan
     source_rows["openmeteo_eu"] = int(eu_wind.notna().sum())
     source_details["openmeteo_eu"] = {"label": "Open-Meteo EU wind", "rows": source_rows["openmeteo_eu"], "error": None if source_rows["openmeteo_eu"] else "no data", "fallback": False}
 

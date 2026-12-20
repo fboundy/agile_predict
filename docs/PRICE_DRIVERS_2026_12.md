@@ -320,3 +320,34 @@ Not recommended, with the reason:
 * Dev's forecasts start 18 Sep; the 2–4 d tables start in October.
 * Commentator sources are mostly secondary market roundups. The Modo pieces are partly paywalled, so
   only their summaries were read.
+
+## 5. Are continental inputs good enough at 2–4 days? (`inputs.py`, 20 Dec)
+
+Forecasts made 31 Oct – 13 Dec (live `eu_wind_cf` only; earlier rows were backfilled at 1 d lead),
+2–4 d lead, 990 hours, against ENTSO-E / Elexon actuals. Continental = DE + FR + NL + BE.
+Continental load is a weekly-CV ridge model of Open-Meteo's as-forecast temperature (2–3 d runs,
+7 population centres) plus hour of week; wind CFs are mapped to GW with a weekly-CV linear fit.
+
+| Input | Mean GW | MAE % of mean | r hourly | r daily |
+|---|---|---|---|---|
+| GB wind (NESO) | 8.6 | 19.3 | 0.92 | 0.93 |
+| EU wind, current 7-point `eu_wind_cf` | 29.5 | 30.7 | 0.75 | 0.75 |
+| EU wind, 7 points, *actual* weather | 29.5 | 31.2 | 0.77 | 0.78 |
+| EU wind, 19-point grid, actual weather | 29.5 | 15.8 | 0.95 | 0.96 |
+| **EU wind, 19-point grid, 2–3 d forecast** | 29.5 | **17.8** | **0.93** | **0.95** |
+| GB demand (NESO) | 32.3 | 3.6 | 0.96 | 0.94 |
+| **EU load, temperature-forecast model** | 144.1 | **4.0** | 0.92 | 0.81 |
+| EU load, same model, actual temperature | 144.1 | 3.9 | 0.93 | 0.83 |
+
+* The worry that thinner continental forecast data makes the inputs worse does not hold. With a
+  denser grid, continental wind at 2–4 d is as good as NESO's GB wind forecast; a temperature model of
+  continental load is within 0.4 points of NESO's GB demand forecast.
+* The current `eu_wind_cf` is held back by its 7 points, not by forecast error: on actual weather it
+  scores the same as on the forecast.
+* Weather forecast error adds little to load (3.9% → 4.0%); the load model itself is the limit.
+* Not covered: solar (small in Nov–Dec), and the grid points were chosen by hand, not fitted.
+
+**Action:** shadow candidate `eu_inputs` on dev from 20 Dec = run's features + `eu_wind_grid`
+(19-point CF) + `eu_temp` (mean temperature, 7 centres), backfilled at 1 d lead over the training
+window. The tree model combines them with the time features rather than a fixed residual-load formula.
+Scored by `shadow_score.py` with the unchanged rule, on runs that carry it only.

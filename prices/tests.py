@@ -587,6 +587,8 @@ class UpdateOptionTests(TestCase):
                 "bm_wind": range(8),
                 "nuclear": 4,
                 "opmr_national_surplus": range(8, 0, -1),
+                "eu_wind_grid": [0.1 * i for i in range(8)],
+                "eu_temp": range(8),
             },
         )
         prices = pd.DataFrame(index=index, data={"day_ahead": range(60, 68)})
@@ -1440,3 +1442,16 @@ class CombineDemandTests(SimpleTestCase):
         idx = pd.date_range("2026-12-19 20:00", periods=4, freq="30min", tz="UTC")
         demand = pd.DataFrame({"demand": [30000, 0, 0, 28000], "NATIONALDEMAND": [None, None, 29000, 28000]}, index=idx)
         self.assertEqual(combine_demand(demand).tolist(), [30000, 29500, 29000, 28000])
+
+
+class OpenMeteoMeanTests(SimpleTestCase):
+    def test_transform_per_point_then_mean_at_30_min(self):
+        from unittest import mock
+        from config.utils import get_open_meteo_mean, wind_capacity_factor
+
+        hourly = lambda v: {"hourly": {"time": [0, 3600], "wind_speed_100m": v}}
+        resp = mock.Mock(json=lambda: [hourly([12, 12]), hourly([0, 3])])
+        with mock.patch("config.utils.requests.get", return_value=resp):
+            s = get_open_meteo_mean([(0, 0), (1, 1)], "wind_speed_100m", "eu_wind_grid", wind_capacity_factor)
+        self.assertEqual(s.name, "eu_wind_grid")
+        self.assertEqual(s.tolist(), [0.5, 0.5, 0.5])  # (1 + 0) / 2 per hour, interpolated to 30 min
