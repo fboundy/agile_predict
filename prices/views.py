@@ -2490,12 +2490,14 @@ class GraphV2View(V2NavMixin, TemplateView):
 
         # Older selected forecasts — solid lines
         older = [f for f in forecasts_to_plot if latest is None or f.id != latest.id]
+        # A forecast the user picked is shown in full, not trimmed at the last confirmed slot.
+        older_lower_utc = prior_gb.tz_convert("UTC")
         for i, fc_obj in enumerate(older[:3]):
             if raw:
                 od_rows = list(
                     ForecastData.objects.filter(
                         forecast=fc_obj,
-                        date_time__gte=fc_lower_utc,
+                        date_time__gte=older_lower_utc,
                         date_time__lte=end_gb.tz_convert("UTC"),
                     ).order_by("date_time")
                 )
@@ -2510,7 +2512,7 @@ class GraphV2View(V2NavMixin, TemplateView):
                     AgileData.objects.filter(
                         forecast=fc_obj,
                         region=region,
-                        date_time__gte=fc_lower_utc,
+                        date_time__gte=older_lower_utc,
                         date_time__lte=end_gb.tz_convert("UTC"),
                     ).order_by("date_time")
                 )
@@ -2521,7 +2523,7 @@ class GraphV2View(V2NavMixin, TemplateView):
                 if show_export:
                     s = import_agile_to_export_agile(
                         s, region=region,
-                        day_ahead=forecast_day_ahead(fc_obj.id, fc_lower_utc, end_gb.tz_convert("UTC"))["day_ahead"],
+                        day_ahead=forecast_day_ahead(fc_obj.id, older_lower_utc, end_gb.tz_convert("UTC"))["day_ahead"],
                     )
             older_label = pd.Timestamp(fc_obj.created_at).tz_convert("GB").strftime("%d %b %H:%M")
             add_price(go.Scatter(
