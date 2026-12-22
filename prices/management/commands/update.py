@@ -214,6 +214,24 @@ def shadow_predictions(df, training_forecasts, prices, features, max_days, fc, e
     return out
 
 
+def edge_correction(train_resid, train_price, resid):
+    """Shadow only (docs/PRICE_DRIVERS_2026_12.md §7): what trees can't add once residual demand leaves its training range.
+
+    edge: slope of price on residual demand over the outer 20% of training rows (never negative) x the distance
+    outside the 1-99% range, signed, GBP/MWh. resid_rank: where the row sits in the training range, 0-1.
+    """
+    ok = train_resid.notna()
+    x, y = train_resid[ok].astype(float), train_price[ok].astype(float)
+    lo, q20, q80, hi = x.quantile([0.01, 0.2, 0.8, 0.99])
+
+    def slope(rows):
+        return max(0.0, float(np.polyfit(x[rows], y[rows], 1)[0])) if x[rows].nunique() > 1 else 0.0
+
+    edge = slope(x >= q80) * (resid - hi).clip(lower=0) - slope(x <= q20) * (lo - resid).clip(lower=0)
+    rank = np.where(resid.notna(), np.searchsorted(np.sort(x), resid) / len(x), np.nan)
+    return pd.DataFrame({"edge": edge.fillna(0.0), "resid_rank": rank}, index=resid.index)
+
+
 def _ensemble_shap_values(ensemble_models, features):
     """Average SHAP values across CatBoost and LightGBM (exact TreeExplainer, NaN-safe).
 
@@ -1029,17 +1047,6 @@ class Command(BaseCommand):
                         fc["day_ahead"] = predict_day_ahead_ensemble(ensemble_models, prediction_features)
                         logger.info("Finished latest forecast prediction")
 
-                        if options.get("shadow"):
-                            try:
-                                _shadow = shadow_predictions(df, ff_train, prices, train_X.columns, max_days, fc)
-                                _shadow.insert(1, "resid", fc["day_ahead"])
-                                _shadow["opmr_national_surplus"] = fc["opmr_national_surplus"]
-                                os.makedirs(os.path.join(log_dir, "shadow"), exist_ok=True)
-                                _shadow.to_csv(os.path.join(log_dir, "shadow", new_name.replace(":", "") + ".csv"))
-                                logger.info("Saved shadow candidate predictions (%s)", ", ".join(SHADOW_EXTRAS))
-                            except Exception:
-                                logger.exception("Shadow candidates failed; skipping")
-
                         try:
                             _shap_row_started = time.monotonic()
                             shap_top_features = shap_top_features_by_row(ensemble_models, prediction_features)
@@ -1117,6 +1124,20 @@ class Command(BaseCommand):
                             logger.info("Using fallback +/-10% forecast ranges")
                             fc["day_ahead_low"] = fc["day_ahead"] * 0.9
                             fc["day_ahead_high"] = fc["day_ahead"] * 1.1
+
+                        if options.get("shadow"):
+                            try:
+                                _shadow = shadow_predictions(df, ff_train, prices, train_X.columns, max_days, fc)
+                                _shadow.insert(1, "resid", fc["day_ahead"])
+                                _shadow["opmr_national_surplus"] = fc["opmr_national_surplus"]
+                                _edge = edge_correction(train_X["resid_demand"], train_y, fc["resid_demand"])
+                                _shadow["edge_half"] = fc["day_ahead"] + (_edge["edge"] / 2).clip(-train_y.std(), train_y.std())
+                                _shadow = _shadow.join(_edge).join(fc[["day_ahead_low", "day_ahead_high"]])
+                                os.makedirs(os.path.join(log_dir, "shadow"), exist_ok=True)
+                                _shadow.to_csv(os.path.join(log_dir, "shadow", new_name.replace(":", "") + ".csv"))
+                                logger.info("Saved shadow candidate predictions (%s)", ", ".join(SHADOW_EXTRAS))
+                            except Exception:
+                                logger.exception("Shadow candidates failed; skipping")
 
                     else:
                         fc["day_ahead"] = None

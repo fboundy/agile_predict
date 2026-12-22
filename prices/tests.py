@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 from django.contrib.auth.models import Group, Permission, User
 from django.core.management import call_command
@@ -26,6 +27,7 @@ from prices.management.commands.update import (
     SHADOW_EXTRAS,
     fit_day_ahead_ensemble,
     predict_day_ahead_ensemble,
+    edge_correction,
     shadow_predictions,
 )
 from prices.management.commands.update_worker import maybe_enqueue_catchup
@@ -609,6 +611,18 @@ class UpdateOptionTests(TestCase):
         self.assertEqual(list(out.columns), list(SHADOW_EXTRAS))
         self.assertEqual(len(out), len(df))
         self.assertTrue(out.notna().all().all())
+
+
+class EdgeCorrectionTests(TestCase):
+    def test_corrects_only_outside_the_training_range(self):
+        x = pd.Series(np.arange(101.0))
+        fc = pd.Series([-9.0, 50.0, 109.0, np.nan], index=[7, 8, 9, 10])
+        out = edge_correction(x, 2 * x, fc)
+        self.assertEqual(list(out.index), [7, 8, 9, 10])
+        np.testing.assert_allclose(out.edge, [-20, 0, 20, 0])
+        self.assertTrue(np.isnan(out.resid_rank.iloc[3]))
+
+        self.assertTrue((edge_correction(x, -2 * x, fc).edge == 0).all())  # a falling slope is never extrapolated
 
 
 class GasTtfHistoryTests(TestCase):

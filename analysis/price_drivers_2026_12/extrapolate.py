@@ -9,6 +9,7 @@ variants only). Variants, fixed before running:
   edge    trees, plus slope x distance once residual demand leaves the window's 1-99% range; slope from
           the outer 20% of the window's residual demand, never negative
 Added after the first run: edge_lo / edge_hi (one side only) and edge_half (half the slope).
+edge_cap: edge_half with the correction held to one standard deviation of the window's prices (the shadow candidate).
 Each is also scored with a 2.2 GW day-level error on test residual demand (+err): the spread between dev's stored 2-4 d
 forecasts and the last one within 12 h, 59 days to 22 Dec 2026. An extrapolating model multiplies that error.
 Run: python analysis/price_drivers_2026_12/extrapolate.py  (needs lightgbm, pandas, scikit-learn)
@@ -69,6 +70,8 @@ for T in pd.date_range(pd.Timestamp("2024-10-01", tz=p.index.tz), p.index.max() 
         up, down = s_hi * (t.resid - hi).clip(lower=0).fillna(0), s_lo * (lo - t.resid).clip(lower=0).fillna(0)
         res["edge" + tag], res["edge_half" + tag] = base + up - down, base + (up - down) / 2
         res["edge_hi" + tag], res["edge_lo" + tag] = base + up, base - down
+        res["edge_cap" + tag] = base + ((up - down) / 2).clip(-y.std(), y.std())
+        res["pos" + tag] = np.searchsorted(np.sort(tr.resid.dropna()), t.resid) / tr.resid.notna().sum()  # rank in the window
     out.append(res)
 r = pd.concat(out)
 r.to_pickle("analysis/price_drivers_2026_12/data/extrapolate.pkl")
@@ -82,7 +85,7 @@ print("share of slots, %:", (r[["out_lo", "out_hi", "pr_lo", "pr_hi"]].mean() * 
 print("priced above the window's max: residual demand also above its range in %.0f%%" % (100 * r.out_hi[r.pr_hi].mean()))
 print("priced below the window's min: residual demand also below its range in %.0f%%" % (100 * r.out_lo[r.pr_lo].mean()))
 rows = {}
-for c in [c for c in r if c.split("+")[0] in ("tree", "lintree", "stack", "hinge", "edge", "edge_half", "edge_hi", "edge_lo")]:
+for c in [c for c in r if c.split("+")[0] in ("tree", "lintree", "stack", "hinge", "edge", "edge_half", "edge_hi", "edge_lo", "edge_cap")]:
     ref = "tree+err" if "+" in c else "tree"
     e, rm = r[c] - a, lambda k: np.sqrt(((r[c] - a)[k] ** 2).mean())
     mse = lambda n: ((r[n] - a) ** 2).groupby(wk).mean()

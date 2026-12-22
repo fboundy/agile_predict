@@ -20,6 +20,7 @@ notify() { # $1 marker, $2 title; sent once
         curl -4 -fsS -H "Title: $2" -H 'Tags: bar_chart' --data-binary @- "https://ntfy.sh/${NTFY_TOPIC}" >/dev/null
     touch "$DIR/.reminded_$1"
 }
+out="$(awk '/target days/ { n++ } n == 1' <<<"$out")"  # the budget alert is about the first section; later candidates start their own clock
 days="$(sed -n 's/.* \([0-9]*\) target days.*/\1/p' <<<"$out")"
 if ! grep -q 'event budget not met' <<<"$out"; then
     notify budget "Shadow test: event budget met, verdict ready"

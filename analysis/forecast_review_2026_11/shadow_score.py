@@ -44,7 +44,8 @@ def score(r, CANDS):
     ordinary = r.day.map(p.groupby(gbday(p.index)).max()) < ALARM
     by_day = lambda m: e[m].abs().groupby(r.day[m]).mean()
     day_mse, hi, lo = (e ** 2).groupby(r.day).mean(), by_day(tight), by_day(low)
-    won = lambda d: (d[CANDS].lt(d.base, axis=0)).mean().reindex(cols)
+    # days a candidate leaves untouched are not contests; only edge_half ever ties
+    won = lambda d: (d[CANDS].lt(d.base, axis=0).sum() / d[CANDS].ne(d.base, axis=0).sum()).reindex(cols)
     t = pd.DataFrame({
         "RMSE": np.sqrt((e ** 2).mean()),
         "days_won": won(day_mse),
@@ -67,3 +68,24 @@ for c in LATE_CANDS:
     if c in r and r[c].notna().any():
         print()
         score(r[r[c].notna()], [c])
+
+# Added 22 Dec 2026, before its first run (docs/PRICE_DRIVERS_2026_12.md §7). edge_half is a correction to the
+# published model, so "base" here is resid. Range rule: over all slots the quantile loss is no higher than the
+# published range's, and it holds more of the slots it widens. Budget: 10 days with a widened slot.
+if "edge_half" in r and r.edge_half.notna().any():
+    x = r[r.edge_half.notna()]
+    print("\nedge_half against the published model (shown as base)")
+    score(x.assign(base=x.resid), ["edge_half"])
+    x = x[x.day_ahead_low.notna()]
+    wide = x.edge != 0
+    pin = lambda q, t: np.maximum(t * (x.actual - q), (t - 1) * (x.actual - q))
+    res = {}
+    for n, e in (("published range", 0 * x.edge), ("edge range", x.edge)):
+        lo, hi = x.day_ahead_low + e.clip(upper=0), x.day_ahead_high + e.clip(lower=0)
+        inside = x.actual.between(lo, hi)
+        res[n] = {"inside": inside.mean(), "inside_widened": inside[wide].mean(), "width": (hi - lo).mean(), "loss": (pin(lo, 0.1) + pin(hi, 0.9)).mean()}
+    t = pd.DataFrame(res).T
+    print(t.round(3).to_string())
+    n, (pub, edge) = x.day[wide].nunique(), (t.iloc[0], t.iloc[1])
+    ok = edge.loss <= pub.loss and edge.inside_widened > pub.inside_widened
+    print(f"edge range: {'PASS' if ok else 'FAIL'}" + ("" if n >= 10 else f" so far ({n}/10 widened days; not a verdict)"))

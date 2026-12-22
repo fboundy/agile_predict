@@ -422,3 +422,36 @@ candidate, not a confirmed result.
 * Every extrapolating form looks better with perfect inputs than with forecast ones. Full-slope edge
   reached −£104 with the error added, against an actual minimum of −£38, so any live version needs a cap.
 * Half-slope edge is the only one that costs nothing overall. Not built; it would need a live shadow test.
+
+### 7.1 Widening the low/high range (`band.py`, 22 December)
+
+The published range is the forecast plus error percentiles that depend on horizon only. Same predictions as above
+with the 2.2 GW error; each range uses only the previous eight weeks' errors. `edge` adds the full-slope correction
+to the outer side; `state` takes the percentiles separately for residual demand in the bottom 10% / middle / top 10%
+of its window; `both` does both. Nominal coverage is 80%; loss is the quantile loss of the two ends (lower is better,
+it charges for width).
+
+| slots | now: inside / width / loss | edge | state | both |
+|---|---|---|---|---|
+| all | 77% / £39 / 7.4 | 77% / £40 / 7.3 | 75% / £38 / 7.2 | 75% / £39 / **7.1** |
+| residual demand outside the window's 1–99% | 50% / £40 / 17.5 | 59% / £55 / 15.6 | 61% / £56 / 16.5 | **68% / £71 / 15.0** |
+| price at or under £10 | 47% / £38 / 14.0 | 52% / £42 / 13.4 | 62% / £57 / 13.5 | 65% / £61 / **13.3** |
+| 16:00–19:00 on the top 5% of days | 44% / £58 / 28.7 | **54% / £70 / 22.4** | 41% / £66 / 29.7 | 50% / £79 / 23.4 |
+
+* Widening on extremes works and costs almost nothing elsewhere. It is still short of 80% on extremes.
+* `state` also narrows the middle (83% → 76% inside), which is why its overall coverage falls.
+* Not modelled: the weather-ensemble widening and the horizon split in the live range.
+
+### 7.2 Live shadow test, from the 10:15 run on 22 December
+
+Dev's shadow files gain `edge_half` (half slope, correction capped at one standard deviation of training prices),
+`edge` (the full correction), `resid_rank`, and the published `day_ahead_low` / `day_ahead_high`. Nothing published
+changes. `shadow_score.py` scores, by rules fixed before the first run:
+
+* **`edge_half`**: the existing four-part rule, against the published model. Days it leaves untouched don't count as contests.
+* **`edge` range**: passes if its quantile loss over all slots is no higher than the published range's and it holds
+  more of the slots it widens; needs 10 days with a widened slot.
+* `both` is not scored live yet; `resid_rank` is saved so that it can be, from the same files.
+
+Trial run at 08:26 (file deleted, so not scored): 139 of 464 slots were outside the range, all on the low side, 23–29 December;
+largest full correction −£43.
