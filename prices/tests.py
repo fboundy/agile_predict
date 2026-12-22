@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 from django.contrib.auth.models import Group, Permission, User
 from django.core.management import call_command
@@ -20,6 +21,7 @@ from prices.forecast_features import (
     resolve_feature_columns,
 )
 from prices.external_forecasts import fetch_x2r
+from prices.management.commands.update import carry_last_miss
 from prices.management.commands.update import Command as UpdateCommand
 from prices.management.commands.update import EXTRA_TREES_REGRESSOR_PARAMS, fit_day_ahead_ensemble, predict_day_ahead_ensemble
 from prices.management.commands.update_worker import maybe_enqueue_catchup
@@ -576,6 +578,37 @@ class UpdateOptionTests(TestCase):
 
         self.assertEqual(len(models), 3)
         self.assertEqual(len(predictions), len(train_X))
+
+
+class CarryLastMissTests(TestCase):
+    def setUp(self):
+        self.end = pd.Timestamp("2026-12-23T23:00Z")
+        self.known = pd.date_range(end=self.end - pd.Timedelta("30min"), periods=6, freq="30min")
+        self.prices = pd.DataFrame({"day_ahead": 50.0}, index=self.known)
+        self.index = pd.DatetimeIndex([self.known[-1], self.end, self.end + pd.Timedelta("48h")])
+
+    def forecast(self, hours_before, day_ahead, raw=None):
+        f = Forecasts.objects.create(name=f"{hours_before} h before")
+        Forecasts.objects.filter(pk=f.pk).update(created_at=self.end - pd.Timedelta(hours=hours_before))
+        ForecastData.objects.bulk_create(
+            ForecastData(forecast=f, date_time=t, day_ahead=day_ahead, day_ahead_extra_trees=raw, bm_wind=0, solar=0,
+                         emb_wind=0, temp_2m=0, wind_10m=0, rad=0, demand=0)
+            for t in self.known
+        )
+
+    def test_carries_the_miss_of_the_last_forecast_made_before_the_auction(self):
+        self.forecast(66, 500)
+        self.forecast(42, 100)
+        self.forecast(30, 50)  # already saw the confirmed prices
+        np.testing.assert_allclose(carry_last_miss(self.prices, self.index), [0, -20, -20 / np.e])
+
+    def test_measures_the_miss_from_the_uncorrected_model(self):
+        self.forecast(42, 80, raw=100)
+        np.testing.assert_allclose(carry_last_miss(self.prices, self.index)[1:2], [-20])
+
+    def test_no_correction_without_an_earlier_forecast(self):
+        self.forecast(30, 100)
+        self.assertTrue((carry_last_miss(self.prices, self.index) == 0).all())
 
 
 class GasTtfHistoryTests(TestCase):
