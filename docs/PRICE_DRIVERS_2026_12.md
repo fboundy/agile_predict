@@ -382,4 +382,20 @@ still forecasts £104/MWh at the lowest.
   days beats any base window up to 180 days. The Christmas weeks (24–31 Dec) improve with any longer window
   (2024 RMSE 28.7 → 20–22, 2025 10.6 → 7–8), but that is two events.
 * History cannot be recovered: `max_days` both trains and prunes, so a long window only grows from the
-  day pruning stops. No change made; the longer window remains the owner's decision.
+  day pruning stops. The owner's decision (22 Dec) is below.
+
+### Changes made on 22 December (owner's decision)
+
+* **Residual demand is now a published input on dev and prod (v166).** `full_fr_eu` gains `resid_demand`
+  = demand − metered wind − nuclear. This was a decision ahead of the live test, not a pass: at 194 runs and
+  40 target days, `resid` had RMSE 39.5 against 40.8, 16 false alarms against 24, tight evenings 75.4
+  against 74.6 with 45% of days won (the rule needs more than 50%), and 0 of the 5 low days needed.
+* On the first dev run it was the most important feature (0.20, next `eu_wind_cf` 0.14), and it moved Boxing Day
+  03:00–07:00 by only −£2 (£113 → £111).
+* Shadow columns keep their meaning: `resid` is now the published forecast, and `base` is refitted
+  without residual demand. The scoring rule is unchanged.
+* **Dev keeps one forecast per day beyond 60 days** (`KEEP_OLD_TRAINING_FORECASTS`, the one nearest 16:15).
+  Training still uses 60 days. From 23 October, so a 90-day window can be tested from late January and
+  180 days from late April. Prod still deletes at 60 days.
+* The fix for zero Elexon demand (dccfb3e) is on dev but not prod. No zeros in today's releases; if they
+  return, prod's residual demand would be wrong for those slots.
