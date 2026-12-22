@@ -484,4 +484,13 @@ in the model uses that.
 * **The wider range (§7.3) doesn't help here**: residual demand is low but mostly just inside its training range. What is
   unusual is low residual demand and very high continental wind together.
 
-Not built.
+### 8.1 Published on dev and prod from 22 December (owner's decision)
+
+`carry_last_miss` in `update.py` shifts the forecast and its low/high range equally, after the last confirmed price only.
+Prod runs it from v169 (v168 had it but applied nothing: Postgres held `NaN`, not `NULL`, in the reused column).
+
+* The miss is measured from the latest forecast made 40–72 h before confirmed prices end, before that auction's results.
+* The uncorrected model output is saved in `day_ahead_extra_trees` (otherwise unused), so the correction doesn't feed on itself.
+* The shadow file is written first, so §7.2 still scores uncorrected predictions. Accuracy pages score the corrected ones.
+* First runs, region G at 23:00 on 23 December: dev 15.2p → 9.7p (miss −£58.8/MWh), prod 15.1p → 9.9p.
+* The backtest only covers the 04:15 forecast's miss applied at 16:15. Other runs use the same rule untested.
