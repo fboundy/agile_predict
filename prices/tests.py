@@ -12,6 +12,8 @@ from django.utils import timezone
 from config.settings import GLOBAL_SETTINGS
 from config.utils import agile_to_day_ahead, day_ahead_to_agile, df_to_Model_bulk, import_agile_to_export_agile, get_gas_ttf_history, wind_capacity_factor
 from prices.forecast_features import (
+    add_derived_features,
+    add_latest_forecast_features,
     build_training_data,
     FEATURE_SETS,
     latest_prediction_features,
@@ -498,8 +500,15 @@ class ForecastFeatureTests(TestCase):
         self.assertTrue(pd.isna(cf[5]))
         self.assertAlmostEqual(float(wind_capacity_factor(7.5)), (7.5**3 - 27) / (12**3 - 27))
 
-    def test_full_fr_eu_is_full_fr_plus_continental_wind(self):
-        self.assertEqual(resolve_feature_columns("full_fr_eu"), resolve_feature_columns("full_fr") + ["eu_wind_cf"])
+    def test_full_fr_eu_is_full_fr_plus_continental_wind_and_residual_demand(self):
+        self.assertEqual(resolve_feature_columns("full_fr_eu"), resolve_feature_columns("full_fr") + ["eu_wind_cf", "resid_demand"])
+
+    def test_residual_demand_is_the_same_for_training_and_latest_rows(self):
+        now = pd.Timestamp("2026-12-22T10:15Z")
+        df = pd.DataFrame({"demand": [30000], "bm_wind": [12000], "nuclear": [4000], "created_at": [now]}, index=pd.DatetimeIndex([now]))
+
+        self.assertEqual(add_derived_features(df, now)["resid_demand"].tolist(), [14000])
+        self.assertEqual(add_latest_forecast_features(df, now)["resid_demand"].tolist(), [14000])
 
     def test_build_training_data_uses_supplied_feature_set(self):
         index = pd.to_datetime(["2026-05-01T22:00:00Z"])

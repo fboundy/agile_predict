@@ -59,6 +59,7 @@ _FEATURE_LABELS = {
     "fr_wind": "FR wind speed (m/s)",
     "fr_rad": "FR solar rad. (W/m²)",
     "eu_wind_cf": "EU wind capacity factor",
+    "resid_demand": "Residual demand (MW)",
     "peak": "Peak hours (16–19)",
     "weekend": "Weekend",
     "days_ago": "Forecast age (days)",
