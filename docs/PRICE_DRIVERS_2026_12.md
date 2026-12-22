@@ -397,5 +397,5 @@ still forecasts £104/MWh at the lowest.
 * **Dev keeps one forecast per day beyond 60 days** (`KEEP_OLD_TRAINING_FORECASTS`, the one nearest 16:15).
   Training still uses 60 days. From 23 October, so a 90-day window can be tested from late January and
   180 days from late April. Prod still deletes at 60 days.
-* The fix for zero Elexon demand (dccfb3e) is on dev but not prod. No zeros in today's releases; if they
-  return, prod's residual demand would be wrong for those slots.
+* The fix for zero Elexon demand (dccfb3e) followed on prod the same day (v167), because zeros would also
+  corrupt residual demand. Prod now runs the head of `deploy/full-fr-eu` (a955ea7).
