@@ -232,6 +232,31 @@ def edge_correction(train_resid, train_price, resid):
     return pd.DataFrame({"edge": edge.fillna(0.0), "resid_rank": rank}, index=resid.index)
 
 
+def carry_last_miss(prices, index):
+    """Correction to add to the forecast after the last confirmed price (docs/PRICE_DRIVERS_2026_12.md §8).
+
+    0.4 x the model's mean miss over the last 3 h of confirmed prices, fading with a 48 h time constant. The miss
+    comes from the latest forecast made 40-72 h before confirmed prices end, i.e. before that auction's results.
+    """
+    correction = pd.Series(0.0, index=index)
+    end = prices.index[-1] + pd.Timedelta("30min")
+    earlier = Forecasts.objects.filter(
+        created_at__lte=end - pd.Timedelta(hours=40), created_at__gte=end - pd.Timedelta(hours=72)
+    ).order_by("-created_at").first()
+    if earlier is None:
+        return correction
+    rows = ForecastData.objects.filter(forecast=earlier, date_time__gte=end - pd.Timedelta(hours=3), date_time__lt=end)
+    # day_ahead_extra_trees holds the uncorrected model output; it is empty on rows saved before 22 Dec 2026
+    model = pd.Series({t: d if raw is None else raw for t, d, raw in rows.values_list("date_time", "day_ahead", "day_ahead_extra_trees")}, dtype=float)
+    miss = (prices["day_ahead"].astype(float).reindex(model.index) - model).dropna()
+    if len(miss) < 6:
+        return correction
+    hours = (index - end).total_seconds() / 3600
+    correction[hours >= 0] = 0.4 * miss.mean() * np.exp(-hours[hours >= 0] / 48)
+    logger.info("Carrying forward the last confirmed miss: %.1f from forecast %s", miss.mean(), earlier.name)
+    return correction
+
+
 def _ensemble_shap_values(ensemble_models, features):
     """Average SHAP values across CatBoost and LightGBM (exact TreeExplainer, NaN-safe).
 
@@ -1145,6 +1170,11 @@ class Command(BaseCommand):
                             fc["day_ahead_low"] += _edge.clip(upper=0)
                             fc["day_ahead_high"] += _edge.clip(lower=0)
                             logger.info("Widened the range on %d of %d slots", (_edge != 0).sum(), len(fc))
+
+                        fc["day_ahead_extra_trees"] = fc["day_ahead"]  # uncorrected, for the next run's carry_last_miss
+                        _carry = carry_last_miss(prices, fc.index)
+                        for col in ("day_ahead", "day_ahead_low", "day_ahead_high"):
+                            fc[col] += _carry
 
                     else:
                         fc["day_ahead"] = None
