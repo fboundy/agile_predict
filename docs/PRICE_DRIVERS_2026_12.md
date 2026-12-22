@@ -399,3 +399,26 @@ still forecasts £104/MWh at the lowest.
   180 days from late April. Prod still deletes at 60 days.
 * The fix for zero Elexon demand (dccfb3e) followed on prod the same day (v167), because zeros would also
   corrupt residual demand. Prod now runs the head of `deploy/full-fr-eu` (a955ea7).
+
+## 7. Extrapolating beyond the training window (`extrapolate.py`, 22 December)
+
+Weekly walk-forward on 60-day windows, Oct 2024 – Nov 2026, actual drivers, LightGBM alone (compare variants only).
+"+ error" adds a 2.2 GW day-level error to residual demand, the spread measured on dev between the 2–4 d
+forecast and the last one within 12 h (59 days). `edge_half` was added after the first run, so it is a
+candidate, not a confirmed result.
+
+| variant | RMSE | RMSE + error | spike-day peak error + error | false spike days + error | bias when residual demand is below range + error |
+|---|---|---|---|---|---|
+| trees (as published, in form) | 19.2 | 20.6 | −60 | 7 | +19 |
+| linear trees | 102.8 | 106.5 | +12 | 80 | +27 |
+| ridge trend + trees on the remainder | 19.2 | 22.1 | −41 | 13 | +17 |
+| the same with a convex curve | 19.4 | 23.2 | −35 | 20 | +11 |
+| edge: trees + slope × distance outside the 1–99% range | 18.9 | 21.0 | −41 | 15 | +9 |
+| **edge, half slope** | 19.0 | **20.6** | −51 | 11 | +14 |
+
+* Only 0.7% of slots are priced outside their window's range (0.4% above, 0.3% below); residual demand is
+  outside its range for 4.6%. Most of the caution is averaging inside the range, which extrapolation can't fix.
+* In 63% of the slots above the window's maximum price, residual demand was also above its range; 51% on the low side.
+* Every extrapolating form looks better with perfect inputs than with forecast ones. Full-slope edge
+  reached −£104 with the error added, against an actual minimum of −£38, so any live version needs a cap.
+* Half-slope edge is the only one that costs nothing overall. Not built; it would need a live shadow test.
