@@ -202,8 +202,8 @@ def carry_last_miss(prices, index):
     if earlier is None:
         return correction
     rows = ForecastData.objects.filter(forecast=earlier, date_time__gte=end - pd.Timedelta(hours=3), date_time__lt=end)
-    # day_ahead_extra_trees holds the uncorrected model output; it is empty on rows saved before 22 Dec 2026
-    model = pd.Series({t: d if raw is None else raw for t, d, raw in rows.values_list("date_time", "day_ahead", "day_ahead_extra_trees")}, dtype=float)
+    # day_ahead_extra_trees holds the uncorrected model output; NULL or (Postgres) NaN on rows saved before 22 Dec 2026
+    model = pd.Series({t: d if pd.isna(raw) else raw for t, d, raw in rows.values_list("date_time", "day_ahead", "day_ahead_extra_trees")}, dtype=float)
     miss = (prices["day_ahead"].astype(float).reindex(model.index) - model).dropna()
     if len(miss) < 6:
         return correction
