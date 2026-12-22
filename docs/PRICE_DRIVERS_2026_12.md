@@ -461,3 +461,27 @@ largest full correction −£43.
 `WIDEN_RANGE_ON_EXTREMES` (off by default, on in dev's `.env`) applies the `edge` range to dev's displayed low/high.
 The central forecast is unchanged. It is applied after the shadow file is written, so §7.2 still scores against the
 unwidened range. First run: widened on 141 of 464 slots.
+
+## 8. The jump where confirmed prices end (`carry.py`, 22 December)
+
+Night of 23–24 December: the confirmed price falls to 5.06p (region G) at 22:30, then both sites' forecasts jump back to about 15p
+at 23:00 and 17–19p overnight. The 04:15 forecast was £59/MWh too high over the last three confirmed hours, and nothing
+in the model uses that.
+
+* **Carrying the miss forward**: add 0.4 × the mean miss over the last 3 confirmed hours, fading with a 48 h time constant.
+  Fitted on 24 Oct – 22 Nov, tested on 23 Nov – 21 Dec (58 days in all):
+
+  | hours after the last confirmed price | RMSE now | with carry | days better |
+  |---|---|---|---|
+  | 0–6 | 16.3 | 13.6 | 72% |
+  | 6–12 | 26.7 | 25.5 | 55% |
+  | 12–24 | 49.4 | 47.4 | 66% |
+  | 24–48 | 45.5 | 44.4 | 79% |
+
+* **Little precedent**: with residual demand under 3 GW, the median price since 23 October is £146 when continental wind is
+  under 0.3, £136 at 0.3–0.6, £86 at 0.6–0.9 and £5 above 0.9, but that last group is 32 slots on 4 days. The trees have the
+  feature and still average it with ordinary nights.
+* **The wider range (§7.3) doesn't help here**: residual demand is low but mostly just inside its training range. What is
+  unusual is low residual demand and very high continental wind together.
+
+Not built.
