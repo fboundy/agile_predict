@@ -354,3 +354,32 @@ Scored by `shadow_score.py` with the unchanged rule, on runs that carry it only.
 
 First live run (20 Dec 10:15): `eu_inputs` saved for all 558 slots; mean 143.2 vs base 143.3 £/MWh,
 wider spread (sd 24.2 vs 21.3, max 235 vs 217), correlation 0.991 with base.
+
+## 6. Why no negative prices for Christmas, and would a longer window help? (22 Dec 2026)
+
+Residual demand here = NESO ND − `bm_wind` − nuclear (ND is already net of embedded wind and solar).
+The 04:15 dev run has it below zero for 142 of the 192 half-hours of 24–27 Dec, lowest −9.9 GW, and
+still forecasts £104/MWh at the lowest.
+
+* **The low examples are leaving the window.** All 66 slots at £40 or less in the stored 0.9–2 d rows
+  are from 24–27 Oct. Since 1 Nov, 53 slots had residual demand below zero: they averaged £126, minimum
+  of any slot £72. The October forecasts pass 60 days, and are deleted, from 22 Dec.
+* **The published model has no `bm_wind`** (`full_fr_eu`), so it only infers transmission wind from
+  `emb_wind` and `eu_wind_cf`. Boxing Day 03:00–07:00: base £116, `resid` £102, `eu_inputs` £110.
+* **Window length**, `analysis/price_drivers_2026_12/window.py` (two-year walk-forward, actual drivers,
+  LightGBM alone, so compare rows only; the 60-day row reproduces the November run exactly):
+
+| window | RMSE base | RMSE + residual demand | slots ≤ £10 caught, base | + residual demand |
+|---|---|---|---|---|
+| 60 d | 21.1 | 19.2 | 24% | 31% |
+| 90 d | 20.7 | 19.3 | 23% | 31% |
+| 120 d | 20.6 | 19.0 | 20% | 27% |
+| 180 d | 20.0 | 18.6 | 28% | 35% |
+| 365 d | 19.4 | not run | 32% | not run |
+| all | 19.0 | not run | 37% | not run |
+
+  90–120 days buys about 2% and nothing on the lows; it takes 180 days or more. Residual demand on 60
+  days beats any base window up to 180 days. The Christmas weeks (24–31 Dec) improve with any longer window
+  (2024 RMSE 28.7 → 20–22, 2025 10.6 → 7–8), but that is two events.
+* History cannot be recovered: `max_days` both trains and prunes, so a long window only grows from the
+  day pruning stops. No change made; the longer window remains the owner's decision.
