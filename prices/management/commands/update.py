@@ -1139,6 +1139,13 @@ class Command(BaseCommand):
                             except Exception:
                                 logger.exception("Shadow candidates failed; skipping")
 
+                        # after the shadow file, which must keep the unwidened range to compare against
+                        if settings.WIDEN_RANGE_ON_EXTREMES and "resid_demand" in train_X:
+                            _edge = edge_correction(train_X["resid_demand"], train_y, fc["resid_demand"])["edge"]
+                            fc["day_ahead_low"] += _edge.clip(upper=0)
+                            fc["day_ahead_high"] += _edge.clip(lower=0)
+                            logger.info("Widened the range on %d of %d slots", (_edge != 0).sum(), len(fc))
+
                     else:
                         fc["day_ahead"] = None
                         fc["day_ahead_classified"] = None

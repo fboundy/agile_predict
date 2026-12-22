@@ -455,3 +455,9 @@ changes. `shadow_score.py` scores, by rules fixed before the first run:
 
 Trial run at 08:26 (file deleted, so not scored): 139 of 464 slots were outside the range, all on the low side, 23–29 December;
 largest full correction −£43.
+
+### 7.3 Wider range shown on dev from 22 December 08:48
+
+`WIDEN_RANGE_ON_EXTREMES` (off by default, on in dev's `.env`) applies the `edge` range to dev's displayed low/high.
+The central forecast is unchanged. It is applied after the shadow file is written, so §7.2 still scores against the
+unwidened range. First run: widened on 141 of 464 slots.

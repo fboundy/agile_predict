@@ -205,6 +205,8 @@ UPDATE_CATCHUP_ENABLED = env.bool("UPDATE_CATCHUP_ENABLED", default=True)
 UPDATE_CATCHUP_HOURS = env.int("UPDATE_CATCHUP_HOURS", default=9)
 # Keep one forecast per day beyond the training window instead of deleting it (dev only: to test longer windows)
 KEEP_OLD_TRAINING_FORECASTS = env.bool("KEEP_OLD_TRAINING_FORECASTS", default=False)
+# Stretch the low/high range when residual demand leaves its training range (dev trial, docs/PRICE_DRIVERS_2026_12.md §7)
+WIDEN_RANGE_ON_EXTREMES = env.bool("WIDEN_RANGE_ON_EXTREMES", default=False)
 
 # Event-keyed response caching for anonymous GETs on the heavy chart/API paths.
 # The cache key embeds the latest forecast/price version and the current 30-min
