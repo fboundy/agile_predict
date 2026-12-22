@@ -203,6 +203,8 @@ RATELIMIT_BLOCK_SECONDS = env.int("RATELIMIT_BLOCK_SECONDS", default=600)  # len
 # it. 9 gives an hour of headroom.
 UPDATE_CATCHUP_ENABLED = env.bool("UPDATE_CATCHUP_ENABLED", default=True)
 UPDATE_CATCHUP_HOURS = env.int("UPDATE_CATCHUP_HOURS", default=9)
+# Keep one forecast per day beyond the training window instead of deleting it (dev only: to test longer windows)
+KEEP_OLD_TRAINING_FORECASTS = env.bool("KEEP_OLD_TRAINING_FORECASTS", default=False)
 
 # Event-keyed response caching for anonymous GETs on the heavy chart/API paths.
 # The cache key embeds the latest forecast/price version and the current 30-min

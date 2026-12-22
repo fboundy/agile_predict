@@ -40,6 +40,7 @@ from ...external_forecasts import refresh_external_forecasts
 from ...models import AgileData, ForecastData, Forecasts, History, PlotImage, PriceHistory, UpdateJob
 
 from config.utils import *
+from django.conf import settings
 from config.settings import GLOBAL_SETTINGS
 
 DAYS_TO_INCLUDE = 7
@@ -188,10 +189,12 @@ def predict_day_ahead_ensemble(models, features):
     return preds.mean(axis=1)
 
 
-# Shadow candidates (docs/FORECAST_REVIEW_2026_11.md §15): extra features on top of the run's own
-# set, fitted on the same rows and saved beside its prediction. Never used for the published forecast.
+# Shadow candidates (docs/FORECAST_REVIEW_2026_11.md §15): extra features on top of "base", fitted on
+# the same rows and saved beside the published prediction. Never used for the published forecast.
+# "base" is the run's own set without resid_demand, i.e. the model published until 22 Dec 2026; the
+# published model is now the "resid" candidate, so the columns mean the same before and after.
 SHADOW_EXTRAS = {
-    "resid": ["resid_demand"],
+    "base": [],
     "surplus": ["opmr_national_surplus"],
     "resid_surplus": ["resid_demand", "opmr_national_surplus"],
     # continental demand (via temperature) and a denser wind grid (docs/PRICE_DRIVERS_2026_12.md §5)
@@ -200,12 +203,10 @@ SHADOW_EXTRAS = {
 
 
 def shadow_predictions(df, training_forecasts, prices, features, max_days, fc, extras=SHADOW_EXTRAS):
-    """Predict fc with the run's features plus each candidate's extras; one column per candidate."""
-    # demand is NESO's ND, already net of embedded wind and solar
-    df, fc = (d.assign(resid_demand=d["demand"] - d["bm_wind"] - d["nuclear"]) for d in (df, fc))
+    """Predict fc with the run's features (less resid_demand) plus each candidate's extras; one column per candidate."""
     out = pd.DataFrame(index=fc.index)
     for name, extra in extras.items():
-        cols = list(features) + extra
+        cols = [f for f in features if f != "resid_demand"] + extra
         train_X, train_y = build_training_data(df, training_forecasts, prices, cols, max_days)
         weights = np.maximum(1.0, ((train_y - train_y.mean()) / train_y.std()).abs())
         models = fit_day_ahead_ensemble(train_X, train_y, weights)
@@ -557,7 +558,7 @@ class Command(BaseCommand):
 
             logger.info(f"  ID  |       Name       |  #FD  |   #AD   | Days |")
             logger.info(f"------+------------------+-------+---------+------+")
-        keep = []
+        keep, old = [], []
         for f in Forecasts.objects.all().order_by("-created_at"):
             fd = ForecastData.objects.filter(forecast=f)
             ad = AgileData.objects.filter(forecast=f)
@@ -573,10 +574,14 @@ class Command(BaseCommand):
                         fail = ""
                 else:
                     fail = "<- Old"
+                    if settings.KEEP_OLD_TRAINING_FORECASTS and is_scheduled_forecast_name(f.name):
+                        old.append((f.id, dt, dt.normalize()))
             if debug:
                 logger.info(f"{f.id:5d} | {f.name} | {fd.count():5d} | {ad.count():7d} | {days:4d} | {fail}")
 
-        forecasts_to_delete = Forecasts.objects.exclude(id__in=keep)
+        # One forecast per day, the one training would use; kept in the database but not loaded below
+        old = list(select_daily_training_forecasts(pd.DataFrame(old, columns=["id", "created_at", "date"]).set_index("id")).index) if old else []
+        forecasts_to_delete = Forecasts.objects.exclude(id__in=keep + old)
         if debug:
             logger.info(f"\nDeleting ({forecasts_to_delete})\n")
         forecasts_to_delete.delete()
@@ -692,8 +697,8 @@ class Command(BaseCommand):
 
             if True:
                     refresh_db_connection("before loading training data")
-                    fd = pd.DataFrame(list(ForecastData.objects.exclude(forecast_id__in=ignore_forecast).values()))
-                    ff = pd.DataFrame(list(Forecasts.objects.exclude(id__in=ignore_forecast).values()))
+                    fd = pd.DataFrame(list(ForecastData.objects.exclude(forecast_id__in=ignore_forecast + old).values()))
+                    ff = pd.DataFrame(list(Forecasts.objects.exclude(id__in=ignore_forecast + old).values()))
                     scores = None
 
                     if len(ff) > 0:
@@ -1027,7 +1032,7 @@ class Command(BaseCommand):
                         if options.get("shadow"):
                             try:
                                 _shadow = shadow_predictions(df, ff_train, prices, train_X.columns, max_days, fc)
-                                _shadow.insert(0, "base", fc["day_ahead"])
+                                _shadow.insert(1, "resid", fc["day_ahead"])
                                 _shadow["opmr_national_surplus"] = fc["opmr_national_surplus"]
                                 os.makedirs(os.path.join(log_dir, "shadow"), exist_ok=True)
                                 _shadow.to_csv(os.path.join(log_dir, "shadow", new_name.replace(":", "") + ".csv"))

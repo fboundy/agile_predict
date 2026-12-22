@@ -12,6 +12,8 @@ from django.utils import timezone
 from config.settings import GLOBAL_SETTINGS
 from config.utils import agile_to_day_ahead, day_ahead_to_agile, df_to_Model_bulk, import_agile_to_export_agile, get_gas_ttf_history, wind_capacity_factor
 from prices.forecast_features import (
+    add_derived_features,
+    add_latest_forecast_features,
     build_training_data,
     FEATURE_SETS,
     latest_prediction_features,
@@ -504,8 +506,15 @@ class ForecastFeatureTests(TestCase):
         self.assertTrue(pd.isna(cf[5]))
         self.assertAlmostEqual(float(wind_capacity_factor(7.5)), (7.5**3 - 27) / (12**3 - 27))
 
-    def test_full_fr_eu_is_full_fr_plus_continental_wind(self):
-        self.assertEqual(resolve_feature_columns("full_fr_eu"), resolve_feature_columns("full_fr") + ["eu_wind_cf"])
+    def test_full_fr_eu_is_full_fr_plus_continental_wind_and_residual_demand(self):
+        self.assertEqual(resolve_feature_columns("full_fr_eu"), resolve_feature_columns("full_fr") + ["eu_wind_cf", "resid_demand"])
+
+    def test_residual_demand_is_the_same_for_training_and_latest_rows(self):
+        now = pd.Timestamp("2026-12-22T10:15Z")
+        df = pd.DataFrame({"demand": [30000], "bm_wind": [12000], "nuclear": [4000], "created_at": [now]}, index=pd.DatetimeIndex([now]))
+
+        self.assertEqual(add_derived_features(df, now)["resid_demand"].tolist(), [14000])
+        self.assertEqual(add_latest_forecast_features(df, now)["resid_demand"].tolist(), [14000])
 
     def test_build_training_data_uses_supplied_feature_set(self):
         index = pd.to_datetime(["2026-05-01T22:00:00Z"])
@@ -593,7 +602,9 @@ class UpdateOptionTests(TestCase):
         )
         prices = pd.DataFrame(index=index, data={"day_ahead": range(60, 68)})
 
-        out = shadow_predictions(df, pd.DataFrame(index=[1]), prices, ["demand"], 7, df)
+        df["resid_demand"] = df["demand"] - df["bm_wind"] - df["nuclear"]
+
+        out = shadow_predictions(df, pd.DataFrame(index=[1]), prices, ["demand", "resid_demand"], 7, df)
 
         self.assertEqual(list(out.columns), list(SHADOW_EXTRAS))
         self.assertEqual(len(out), len(df))
@@ -1381,6 +1392,28 @@ class ForecastRetentionTests(TestCase):
         self.assertIn(late_start.id, remaining)
         self.assertNotIn(manual.id, remaining)
         self.assertNotIn(degraded.id, remaining)
+
+    def _old_forecasts_after_cleanup(self):
+        """Run update as far as the cleanup, with two old days of stored forecasts."""
+        day = pd.Timestamp.now(tz="GB").normalize() - pd.Timedelta(days=80)
+        names = [f"{d:%Y-%m-%d} {t}" for d in (day, day + pd.Timedelta(days=1)) for t in ("10:15", "16:15", "22:15")]
+        for name in names:
+            self._forecast(name, fd_rows=300)
+        with patch("prices.management.commands.update.refresh_external_forecasts"), patch(
+            "prices.management.commands.update.model_to_df", side_effect=InterruptedError
+        ), self.assertRaises(InterruptedError):
+            call_command("update")
+        return names, set(Forecasts.objects.values_list("name", flat=True))
+
+    @override_settings(KEEP_OLD_TRAINING_FORECASTS=False)
+    def test_update_deletes_old_forecasts_by_default(self):
+        self.assertEqual(self._old_forecasts_after_cleanup()[1], set())
+
+    @override_settings(KEEP_OLD_TRAINING_FORECASTS=True)
+    def test_update_can_keep_one_old_forecast_per_day(self):
+        names, left = self._old_forecasts_after_cleanup()
+        self.assertEqual(left, {names[1], names[4]})
+
 
 class ApiCorsTests(TestCase):
     def test_api_cors_header_on_success(self):

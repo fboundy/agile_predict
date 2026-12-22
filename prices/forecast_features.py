@@ -58,7 +58,7 @@ EXPERIMENT_FEATURE_SETS = {
 
     # ── Full combinations ─────────────────────────────────────────────────
     "full_fr":              _BASE + _FR_WEATHER + _FUEL + ["fr_nuclear"],
-    "full_fr_eu":           _BASE + _FR_WEATHER + _FUEL + ["fr_nuclear", "eu_wind_cf"],  # continental wind belt (docs/FORECAST_REVIEW_2026_10.md)
+    "full_fr_eu":           _BASE + _FR_WEATHER + _FUEL + ["fr_nuclear", "eu_wind_cf", "resid_demand"],  # + continental wind belt, residual demand (docs/PRICE_DRIVERS_2026_12.md §6)
     "full":                 _BASE + _FR_WEATHER + _UK_WEATHER + _FUEL + ["fr_nuclear"],
 
     # ── Accumulating (insufficient history to evaluate yet) ───────────────
@@ -147,6 +147,12 @@ def resolve_feature_columns(feature_set="generation", explicit_features=None, dr
     return features
 
 
+def _add_residual_demand(df):
+    if {"demand", "bm_wind", "nuclear"} <= set(df.columns):
+        df["resid_demand"] = df["demand"] - df["bm_wind"] - df["nuclear"]  # demand is NESO's ND, already net of embedded wind and solar
+    return df
+
+
 def add_derived_features(df, now=None):
     df = df.copy()
     now = now or pd.Timestamp.now(tz="UTC")
@@ -160,7 +166,7 @@ def add_derived_features(df, now=None):
     df["days_ago"] = (now - df["created_at"]).dt.total_seconds() / 3600 / 24
     df["dt"] = (df.index - df["created_at"]).dt.total_seconds() / 3600 / 24
     df["peak"] = ((df["time"] >= 16) & (df["time"] < 19)).astype(float)
-    return df
+    return _add_residual_demand(df)
 
 
 def add_latest_forecast_features(fc, now=None):
@@ -176,7 +182,7 @@ def add_latest_forecast_features(fc, now=None):
     fc["time"] = fc.index.tz_convert("GB").hour + fc.index.minute / 60
     fc["dt"] = (fc.index - now).total_seconds() / 86400
     fc["peak"] = ((fc["time"] >= 16) & (fc["time"] < 19)).astype(float)
-    return fc
+    return _add_residual_demand(fc)
 
 
 def build_forecast_frame(forecast_data, forecasts):
