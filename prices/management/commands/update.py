@@ -1097,6 +1097,7 @@ class Command(BaseCommand):
                             fc["day_ahead_high"] = fc["day_ahead"] * 1.1
 
                         fc["day_ahead_extra_trees"] = fc["day_ahead"]  # uncorrected, for the next run's carry_last_miss
+                        refresh_db_connection("after fitting, before carry_last_miss")
                         _carry = carry_last_miss(prices, fc.index)
                         for col in ("day_ahead", "day_ahead_low", "day_ahead_high"):
                             fc[col] += _carry
