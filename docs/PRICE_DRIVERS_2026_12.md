@@ -494,3 +494,6 @@ Prod runs it from v169 (v168 had it but applied nothing: Postgres held `NaN`, no
 * The shadow file is written first, so §7.2 still scores uncorrected predictions. Accuracy pages score the corrected ones.
 * First runs, region G at 23:00 on 23 December: dev 15.2p → 9.7p (miss −£58.8/MWh), prod 15.1p → 9.9p.
 * The backtest only covers the 04:15 forecast's miss applied at 16:15. Other runs use the same rule untested.
+* **24 December incident (prod)**: the worker became very slow (06:15 run 5 min, 11:15 an hour, 16:15 stuck after 44 min; normally
+  about 75 s; cause unconfirmed, CPU throttling suspected). The 11:15 run then failed in `carry_last_miss`, which queried on a
+  connection dropped during fitting. v170 reconnects first. After the restart an update took 75 s.
