@@ -1130,6 +1130,14 @@ class WorkerSubprocessTests(TestCase):
         job, calls = self._run([self._timeout(), UpdateJob.STATUS_COMPLETED])
         self.assertEqual((job.status, calls), (UpdateJob.STATUS_COMPLETED, 2))
 
+    def test_retry_ignores_results_saved_by_the_first_attempt(self):
+        from prices.management.commands import update_worker
+
+        job = UpdateJob.objects.create(status=UpdateJob.STATUS_RUNNING, options={"skip_kde_plot": True, "api_status": {}})
+        with patch.object(update_worker, "call_command") as call:
+            update_worker.Command().run_job(job)
+        call.assert_called_once_with("update", skip_kde_plot=True)
+
     def test_job_fails_after_two_dead_children(self):
         job, calls = self._run([UpdateJob.STATUS_RUNNING, self._timeout()])
         self.assertEqual((job.status, calls), (UpdateJob.STATUS_FAILED, 2))
