@@ -1168,6 +1168,50 @@ class NesoCsvFallbackTests(TestCase):
         self.assertFalse(np.isnan(preds).any(), "ensemble must impute rather than emit NaN")
 
 
+class FillEmbeddedForecastTests(TestCase):
+    """NESO's embedded wind/solar feed stops at the calendar year end (Dec 2026)."""
+
+    NOW = pd.Timestamp("2026-12-27 22:00", tz="UTC")
+
+    def _store_history(self):
+        forecast = Forecasts.objects.create(name="2026-12-20 16:15")
+        Forecasts.objects.filter(id=forecast.id).update(created_at=self.NOW - pd.Timedelta("7D"))
+        slots = pd.date_range("2026-12-20", periods=96, freq="30min", tz="UTC")
+        ForecastData.objects.bulk_create(
+            ForecastData(forecast=forecast, date_time=t, bm_wind=100 * i, wind_10m=i % 7, emb_wind=20 * i + 10 * (i % 7) + 5,
+                         solar=800 if t.hour == 12 else 0, temp_2m=0, rad=0, demand=0)
+            for i, t in enumerate(slots)
+        )
+
+    def _frame(self):
+        idx = pd.date_range("2026-12-27", "2027-01-05", freq="30min", tz="UTC")
+        return pd.DataFrame({"bm_wind": 1000.0, "wind_10m": 2.0}, index=idx)
+
+    def _fill(self, df):
+        from config.utils import fill_embedded_forecast
+        return fill_embedded_forecast(df, now=self.NOW)
+
+    def test_fills_only_after_the_feed_ends(self):
+        self._store_history()
+        df = self._frame()
+        end = pd.Timestamp("2027-01-01", tz="UTC")
+        df.loc[self.NOW:end, ["solar", "emb_wind"]] = 1.0
+        out = self._fill(df)
+        self.assertTrue((out.loc[self.NOW:end, ["solar", "emb_wind"]] == 1).all().all())
+        self.assertTrue(out.loc[: self.NOW - pd.Timedelta("30min"), "solar"].isna().all(), "past slots stay out")
+        self.assertAlmostEqual(out.loc["2027-01-02 12:00+00:00", "emb_wind"], 225, places=3)
+        self.assertEqual(out.loc["2027-01-02 12:00+00:00", "solar"], 800)
+        self.assertEqual(out.loc["2027-01-02 00:00+00:00", "solar"], 0)
+
+    def test_empty_feed_is_estimated_from_now(self):
+        self._store_history()
+        out = self._fill(self._frame())
+        self.assertEqual(out.dropna().index[0], self.NOW + pd.Timedelta("30min"))
+
+    def test_without_history_nothing_is_invented(self):
+        self.assertTrue(self._fill(self._frame())["solar"].isna().all())
+
+
 class NesoSourceHealthTests(TestCase):
     """A short response is a failure, not a degraded success."""
 

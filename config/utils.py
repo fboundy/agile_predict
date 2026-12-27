@@ -800,6 +800,36 @@ def combine_demand(demand):
     return demand.where(demand > 0).mean(axis=1).interpolate().bfill()
 
 
+def fill_embedded_forecast(df, now=None):
+    """
+    Estimate solar and emb_wind after the last slot of NESO's embedded forecast. That feed stops at the
+    calendar year end, so from mid-December it cut every forecast short, then below MIN_FORECAST_ROWS.
+    Embedded wind follows bm_wind and wind_10m (MAE 240 MW on a mean of 2,500 at up to 14 d);
+    solar is the recent mean for the time of day (MAE 115 MW). Both come from the last 14 days' forecasts.
+    """
+    cols = ["solar", "emb_wind"]
+    df = df.reindex(columns=[*df.columns, *(c for c in cols if c not in df.columns)])
+    now = now or pd.Timestamp.now(tz="UTC")
+    feed = df[cols].dropna()
+    gap = df.index > (max(feed.index.max(), now) if len(feed) else now)
+    recent = pd.DataFrame(list(
+        ForecastData.objects.filter(forecast__created_at__gte=now - pd.Timedelta("14D"))
+        .values("date_time", "bm_wind", "wind_10m", *cols)
+    ))
+    if not gap.any() or len(recent) == 0:
+        return df
+
+    inputs = ["bm_wind", "wind_10m"]
+    coef, *_ = np.linalg.lstsq(
+        np.column_stack([recent[inputs], np.ones(len(recent))]).astype(float), recent["emb_wind"].astype(float), rcond=None
+    )
+    df.loc[gap, "emb_wind"] = (df.loc[gap, inputs] @ coef[:2] + coef[2]).clip(lower=0)
+    solar = recent.groupby(pd.to_datetime(recent["date_time"], utc=True).dt.strftime("%H:%M"))["solar"].mean()
+    df.loc[gap, "solar"] = df.index[gap].tz_convert("UTC").strftime("%H:%M").map(solar)
+    logger.warning("NESO embedded forecast ends %s; estimated %s later slots", feed.index.max() if len(feed) else "(no data)", gap.sum())
+    return df
+
+
 def get_latest_forecast():
     ndf_from = pd.Timestamp.now().normalize().strftime("%Y-%m-%d")
     ndf_to = (pd.Timestamp.now().normalize() + pd.Timedelta("24h")).strftime("%Y-%m-%d")
@@ -960,6 +990,9 @@ def get_latest_forecast():
         df.drop("da_wind", axis=1, inplace=True)
     else:
         logger.warning("NESO da_wind (WINDFOR-DA) unavailable — using bm_wind (WINDFOR) only")
+
+    if "bm_wind" in df.columns and "wind_10m" in df.columns:
+        df = fill_embedded_forecast(df)
 
     nuclear = get_latest_nuclear_forecast(start=df.index.min(), end=df.index.max())
     if len(nuclear) > 0:
