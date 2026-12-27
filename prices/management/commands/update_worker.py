@@ -25,6 +25,10 @@ COMMAND_BY_JOB_TYPE = {
     UpdateJob.JOB_LATEST_AGILE: "latest_agile",
 }
 
+# The update command saves these results in its job's options. They are not command options, and a
+# retried job already has them from its first attempt.
+UPDATE_RESULT_KEYS = {"api_status", "feature_importance", "feature_experiment"}
+
 # How often to evaluate whether a catch-up is due. This is not how often one can
 # be queued — that is bounded by UPDATE_CATCHUP_HOURS, because queueing resets
 # the very timestamp the check measures against.
@@ -197,7 +201,9 @@ class Command(BaseCommand):
             logger.error("Worker job %s failed: %s", job.id, message)
             return
 
-        command_options = job.options if job.job_type == UpdateJob.JOB_UPDATE else {}
+        command_options = {}
+        if job.job_type == UpdateJob.JOB_UPDATE:
+            command_options = {k: v for k, v in job.options.items() if k not in UPDATE_RESULT_KEYS}
         logger.info(
             "Running worker job id=%s type=%s command=%s options=%s",
             job.id,
