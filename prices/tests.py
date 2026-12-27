@@ -1122,6 +1122,45 @@ class NesoCsvFallbackTests(TestCase):
         self.assertFalse(np.isnan(preds).any(), "ensemble must impute rather than emit NaN")
 
 
+class WorkerSubprocessTests(TestCase):
+    def _run(self, outcomes):
+        """Run a claimed job with each child attempt replaced by an outcome: a final status or an exception."""
+        import subprocess
+        from prices.management.commands import update_worker
+
+        job = UpdateJob.objects.create(status=UpdateJob.STATUS_RUNNING)
+
+        def child(*args, **kwargs):
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            UpdateJob.objects.filter(id=job.id).update(status=outcome)
+            return subprocess.CompletedProcess(args, -9)
+
+        with patch.object(update_worker.subprocess, "run", side_effect=child) as run:
+            update_worker.Command().run_job_in_subprocess(job)
+        job.refresh_from_db()
+        return job, run.call_count
+
+    def _timeout(self):
+        import subprocess
+        return subprocess.TimeoutExpired("update", 900)
+
+    def test_finished_child_is_not_retried(self):
+        for status in (UpdateJob.STATUS_COMPLETED, UpdateJob.STATUS_FAILED):
+            job, calls = self._run([status])
+            self.assertEqual((job.status, calls), (status, 1))
+
+    def test_hung_child_is_retried_once(self):
+        job, calls = self._run([self._timeout(), UpdateJob.STATUS_COMPLETED])
+        self.assertEqual((job.status, calls), (UpdateJob.STATUS_COMPLETED, 2))
+
+    def test_job_fails_after_two_dead_children(self):
+        job, calls = self._run([UpdateJob.STATUS_RUNNING, self._timeout()])
+        self.assertEqual((job.status, calls), (UpdateJob.STATUS_FAILED, 2))
+        self.assertIn("both attempts", job.error)
+
+
 class FillEmbeddedForecastTests(TestCase):
     """NESO's embedded wind/solar feed stops at the calendar year end (Dec 2026)."""
 

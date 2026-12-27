@@ -203,6 +203,9 @@ RATELIMIT_BLOCK_SECONDS = env.int("RATELIMIT_BLOCK_SECONDS", default=600)  # len
 # it. 9 gives an hour of headroom.
 UPDATE_CATCHUP_ENABLED = env.bool("UPDATE_CATCHUP_ENABLED", default=True)
 UPDATE_CATCHUP_HOURS = env.int("UPDATE_CATCHUP_HOURS", default=9)
+# A normal run takes 1-3 minutes. Two attempts must fit in SCHEDULED_SLOT_TOLERANCE_MINUTES (45),
+# or a retried forecast is named outside its slot and deleted by the next update.
+UPDATE_JOB_TIMEOUT_SECONDS = env.int("UPDATE_JOB_TIMEOUT_SECONDS", default=900)
 
 # Event-keyed response caching for anonymous GETs on the heavy chart/API paths.
 # The cache key embeds the latest forecast/price version and the current 30-min
