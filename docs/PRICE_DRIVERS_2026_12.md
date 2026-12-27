@@ -497,3 +497,29 @@ Prod runs it from v169 (v168 had it but applied nothing: Postgres held `NaN`, no
 * **24 December incident (prod)**: the worker became very slow (06:15 run 5 min, 11:15 an hour, 16:15 stuck after 44 min; normally
   about 75 s; cause unconfirmed, CPU throttling suspected). The 11:15 run then failed in `carry_last_miss`, which queried on a
   connection dropped during fitting. v170 reconnects first. After the restart an update took 75 s.
+
+## 9. Forecasts too high since 7 December (`analysis/bias_2026_12/`, 27 December)
+
+From 7 December the model ran high by about £23/MWh at 1–4 days ahead and £40–49 beyond 4 days. TTF fell from
+87 to 68 over the month, and the model, trained on absolute prices, cannot follow gas below its training window.
+
+Walk-forward replay of the daily training-slot forecasts, 10 November – 26 December, six ways of training on the
+same rows and features (`replay.py`, `score.py`). MAE in £/MWh against prices known by 27 December:
+
+| | to 6 Dec, 1–4 d | 4–8 d | 8+ d | from 7 Dec, 1–4 d | 4–8 d | 8+ d | all |
+|---|---|---|---|---|---|---|---|
+| as now, replayed | 24.5 | 25.2 | 29.9 | 28.9 | 43.7 | 51.5 | 35.2 |
+| gas-relative: price ÷ (TTF + 12) | 23.7 | 26.2 | 29.4 | 23.6 | 37.0 | 44.7 | 31.8 |
+| gas-relative, less half the last 7 days' median miss | 24.0 | 26.5 | 29.5 | 21.0 | 34.8 | 42.5 | 30.7 |
+
+- Equal weights or favouring recent rows (14 or 30 day half-life) changed nothing.
+- The gas-relative target cut MAE by about 15% from 7 December and was neutral before. Which slots are picked as
+  cheapest is no better (£9.4 extra either way), so it fixes the level, not the shape.
+- £20–40 of bias remains after it, so gas is only part of the cause.
+- One regime, and the best of several variants was picked after seeing the result, so this needs a live test.
+  §13–14 of FORECAST_REVIEW_2026_11 found this target neutral on its own over two years.
+
+**Live shadow test on dev from the first run after 22:45 on 27 December:** column `gas` in `logs/shadow/`, next to
+`resid` (the published model before the carry). Rule fixed now, for target days 29 December – 11 January: propose it
+for prod if MAE and RMSE are both lower than `resid` at 1–4 and at 4–8 days, and the 6 cheapest slots cost no more.
+The level correction needs no extra column; it can be scored from the same files.

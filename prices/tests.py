@@ -1143,6 +1143,18 @@ class NesoCsvFallbackTests(TestCase):
         self.assertFalse(np.isnan(preds).any(), "ensemble must impute rather than emit NaN")
 
 
+class GasRelativePredictionTests(TestCase):
+    def test_level_follows_gas_below_the_training_range(self):
+        import numpy as np
+        from prices.management.commands.update import gas_relative_prediction
+
+        demand = np.tile(np.arange(20.0, 40.0), 20)
+        train_X = pd.DataFrame({"demand": demand, "gas_ttf": np.repeat([80.0, 90.0], 200)})
+        train_y = demand / 20 * (train_X["gas_ttf"] + 12)
+        pred = gas_relative_prediction(train_X, train_y, pd.DataFrame({"demand": [30.0], "gas_ttf": [60.0]}))
+        self.assertAlmostEqual(pred.iloc[0], 1.5 * 72, delta=5)
+
+
 class WorkerSubprocessTests(TestCase):
     def _run(self, outcomes):
         """Run a claimed job with each child attempt replaced by an outcome: a final status or an exception."""

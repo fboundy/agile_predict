@@ -214,6 +214,17 @@ def shadow_predictions(df, training_forecasts, prices, features, max_days, fc, e
     return out
 
 
+GAS_OFFSET = 12  # GBP/MWh added to TTF to approximate a gas plant's cost (docs/FORECAST_REVIEW_2026_11.md)
+
+
+def gas_relative_prediction(train_X, train_y, fc_X):
+    """Shadow only (docs/PRICE_DRIVERS_2026_12.md §9): fit price as a multiple of gas cost, so the level follows
+    gas when TTF moves below or above everything in the training window, which trees can't do."""
+    ratio = train_y / (train_X["gas_ttf"] + GAS_OFFSET)
+    weights = np.maximum(1.0, ((ratio - ratio.mean()) / ratio.std()).abs())
+    return predict_day_ahead_ensemble(fit_day_ahead_ensemble(train_X, ratio, weights), fc_X) * (fc_X["gas_ttf"] + GAS_OFFSET)
+
+
 def edge_correction(train_resid, train_price, resid):
     """Shadow only (docs/PRICE_DRIVERS_2026_12.md §7): what trees can't add once residual demand leaves its training range.
 
@@ -1157,6 +1168,7 @@ class Command(BaseCommand):
                                 _shadow["opmr_national_surplus"] = fc["opmr_national_surplus"]
                                 _edge = edge_correction(train_X["resid_demand"], train_y, fc["resid_demand"])
                                 _shadow["edge_half"] = fc["day_ahead"] + (_edge["edge"] / 2).clip(-train_y.std(), train_y.std())
+                                _shadow["gas"] = gas_relative_prediction(train_X, train_y, latest_prediction_features(fc, train_X.columns))
                                 _shadow = _shadow.join(_edge).join(fc[["day_ahead_low", "day_ahead_high"]])
                                 os.makedirs(os.path.join(log_dir, "shadow"), exist_ok=True)
                                 _shadow.to_csv(os.path.join(log_dir, "shadow", new_name.replace(":", "") + ".csv"))
