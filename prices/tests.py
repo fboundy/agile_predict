@@ -461,33 +461,6 @@ class ExternalForecastTests(TestCase):
         self.assertEqual(forecast["name"], "X2R X 2026-05-01T09:00:00Z")
         self.assertAlmostEqual(forecast["rows"][0]["agile_pred"], expected)
 
-    @patch("prices.external_forecasts.requests.get")
-    def test_download_agilelab_stores_future_region_g_slots(self, requests_get):
-        from prices.external_forecasts import download_agilelab_region_g
-
-        def day(*rows):
-            return {"forecast": {"prices": [{"utc": u, "p": p} for u, p in rows]}}
-
-        requests_get.return_value.json.return_value = {
-            "region": "B",
-            "generated_at_utc": "2026-11-05T18:00:00Z",
-            "days": {"tomorrow": day(("2026-11-06T00:00:00Z", 99.0))},  # region B: ignored
-            "regions": {
-                "G": {
-                    "days": {
-                        "today": day(("2026-11-05T17:30:00Z", 1.0), ("2026-11-05T18:30:00Z", 2.0)),
-                        "tomorrow": day(("2026-11-06T00:00:00Z", 3.0)),
-                        "yesterday": None,
-                    }
-                }
-            },
-        }
-
-        self.assertEqual(download_agilelab_region_g(), 2)
-        rows = ExternalForecast.objects.filter(source=ExternalForecast.SOURCE_AGILELAB, region="G").order_by("date_time")
-        self.assertEqual([r.agile_pred for r in rows], [2.0, 3.0])
-
-
 
 class ForecastFeatureTests(TestCase):
     def test_resolve_feature_columns_supports_named_sets_and_drops(self):
@@ -796,6 +769,10 @@ class CanonicalCacheKeyTests(TestCase):
         self._same("/api/G/?high_low=True", "/api/G/?high_low=true")
         self._same("/api/G/?high_low=true", "/api/G/")
 
+    def test_old_agilelab_links_share_the_default_key(self):
+        self._same("/v2/X/?al=1", "/v2/X/")
+        self._same("/v2/history/?compare_agilelab=1", "/v2/history/")
+
     # --- genuinely different URLs stay separate ---
     def test_different_days_differ(self):
         self._diff("/v2/X/?days=5", "/v2/X/?days=7")
@@ -803,7 +780,6 @@ class CanonicalCacheKeyTests(TestCase):
     def test_toggles_differ(self):
         self._diff("/v2/X/?gen=1", "/v2/X/?gen=0")
         self._diff("/v2/X/?af=1", "/v2/X/?af=0")
-        self._diff("/v2/X/?al=1", "/v2/X/?al=0")
         self._diff("/v2/X/?overlap=1", "/v2/X/?overlap=0")
 
     def test_different_fc_selection_differs(self):
@@ -836,7 +812,6 @@ class CanonicalCacheKeyTests(TestCase):
         self._diff("/v2/history/?unit_mode=da", "/v2/history/?unit_mode=agile")
         self._diff("/v2/history/?compare_x2r=1", "/v2/history/")
         self._diff("/v2/history/?compare_agileforecast=1", "/v2/history/")
-        self._diff("/v2/history/?compare_agilelab=1", "/v2/history/")
 
     def test_history_does_not_collide_with_chart_params(self):
         # A history URL must never key the same as the chart page's defaults.
@@ -1166,6 +1141,45 @@ class NesoCsvFallbackTests(TestCase):
         preds = predict_day_ahead_ensemble(models, features[cols])
         self.assertEqual(len(preds), 2)
         self.assertFalse(np.isnan(preds).any(), "ensemble must impute rather than emit NaN")
+
+
+class WorkerSubprocessTests(TestCase):
+    def _run(self, outcomes):
+        """Run a claimed job with each child attempt replaced by an outcome: a final status or an exception."""
+        import subprocess
+        from prices.management.commands import update_worker
+
+        job = UpdateJob.objects.create(status=UpdateJob.STATUS_RUNNING)
+
+        def child(*args, **kwargs):
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            UpdateJob.objects.filter(id=job.id).update(status=outcome)
+            return subprocess.CompletedProcess(args, -9)
+
+        with patch.object(update_worker.subprocess, "run", side_effect=child) as run:
+            update_worker.Command().run_job_in_subprocess(job)
+        job.refresh_from_db()
+        return job, run.call_count
+
+    def _timeout(self):
+        import subprocess
+        return subprocess.TimeoutExpired("update", 900)
+
+    def test_finished_child_is_not_retried(self):
+        for status in (UpdateJob.STATUS_COMPLETED, UpdateJob.STATUS_FAILED):
+            job, calls = self._run([status])
+            self.assertEqual((job.status, calls), (status, 1))
+
+    def test_hung_child_is_retried_once(self):
+        job, calls = self._run([self._timeout(), UpdateJob.STATUS_COMPLETED])
+        self.assertEqual((job.status, calls), (UpdateJob.STATUS_COMPLETED, 2))
+
+    def test_job_fails_after_two_dead_children(self):
+        job, calls = self._run([UpdateJob.STATUS_RUNNING, self._timeout()])
+        self.assertEqual((job.status, calls), (UpdateJob.STATUS_FAILED, 2))
+        self.assertIn("both attempts", job.error)
 
 
 class FillEmbeddedForecastTests(TestCase):

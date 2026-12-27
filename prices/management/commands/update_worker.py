@@ -3,6 +3,8 @@ from datetime import timedelta
 import logging
 import os
 from pathlib import Path
+import subprocess
+import sys
 import time
 import traceback
 
@@ -92,10 +94,15 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--poll-interval", type=int, default=5)
         parser.add_argument("--once", action="store_true")
+        parser.add_argument("--run-job", type=int, help="Run one already claimed job and exit (used by the worker itself).")
 
     def handle(self, *args, **options):
         poll_interval = options["poll_interval"]
         run_once = options["once"]
+
+        if options["run_job"] is not None:
+            self.run_job(UpdateJob.objects.get(id=options["run_job"]))
+            return
 
         logger.info("Starting update worker")
         self.retry_database_operation(self.fail_interrupted_jobs, poll_interval, run_once)
@@ -119,7 +126,7 @@ class Command(BaseCommand):
                 time.sleep(poll_interval)
                 continue
 
-            self.run_job(job)
+            self.run_job_in_subprocess(job)
             if run_once:
                 return
 
@@ -160,6 +167,27 @@ class Command(BaseCommand):
             job.error = ""
             job.save(update_fields=["status", "started_at", "error"])
             return job
+
+    def run_job_in_subprocess(self, job):
+        """Run the job in a child process, so the memory it used is returned when it exits.
+
+        Run in-process, successive updates exhausted the 1 GB production worker, and runs then
+        stalled for hours and blocked the next slot (Dec 2026). A child that hangs or dies is
+        retried once; an ordinary failure is recorded by the child and not retried.
+        """
+        timeout = settings.UPDATE_JOB_TIMEOUT_SECONDS
+        command = [sys.executable, str(BASE_DIR / "manage.py"), "update_worker", "--run-job", str(job.id)]
+        for attempt in (1, 2):
+            try:
+                reason = f"exited with code {subprocess.run(command, cwd=BASE_DIR, timeout=timeout).returncode}"
+            except subprocess.TimeoutExpired:
+                reason = f"was stopped after {timeout}s"
+            close_old_connections()
+            self.retry_database_operation(job.refresh_from_db, 5, False)
+            if job.status != UpdateJob.STATUS_RUNNING:
+                return
+            logger.error("Worker job %s attempt %s %s without finishing", job.id, attempt, reason)
+        self.mark_job_failed(job, f"Job process {reason} without finishing, on both attempts.")
 
     def run_job(self, job):
         command_name = COMMAND_BY_JOB_TYPE.get(job.job_type)

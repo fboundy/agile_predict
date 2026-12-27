@@ -55,7 +55,7 @@ class PlotImage(models.Model):
 class ExternalForecast(models.Model):
     SOURCE_AGILEFORECAST = "agileforecast"
     SOURCE_X2R = "x2r"
-    SOURCE_AGILELAB = "agilelab"
+    SOURCE_AGILELAB = "agilelab"  # dropped Dec 2026; stored rows expire by themselves, remove with the next migration
 
     SOURCE_CHOICES = [
         (SOURCE_AGILEFORECAST, "AgileForecast"),
