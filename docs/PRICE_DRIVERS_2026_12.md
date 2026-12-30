@@ -541,3 +541,19 @@ Replay of 10 Nov – 29 Dec, same fitted models, only this input changed (21,753
 | blank | 36.4 | 2.9 (mean +1.4) |
 
 On dev from 30 December.
+
+**Permanent switch (`analysis/bias_2026_12/capacity.py`).** Same replay, but each variant trains and predicts on its
+own source (23,346 slots, 10 Nov – 29 Dec):
+
+| source | MAE £/MWh | RMSE | extra cost of the 6 slots picked as cheapest |
+|---|---|---|---|
+| NESO file | 35.7 | 52.1 | 7.4 |
+| Elexon surplus + peak demand | 35.6 | 52.1 | 7.5 |
+| Elexon surplus alone | 35.1 | 51.4 | 7.8 |
+| no capacity input | 36.0 | 52.5 | 7.5 |
+
+Surplus + peak demand is the same measure as before at the same accuracy, so dev uses it from 30 December
+(`get_elexon_capacity`), with stored forecasts rebuilt by `backfill_capacity`. Interconnector and constrained plant
+terms are gone, so the level is lower by about 5 GW. Surplus alone was worse beyond 8 days before 7 December.
+No accuracy gain is expected; the point is not to depend on NESO's file. Prod still has the fallback (v173). To
+move prod: deploy commit d876b81, then run `backfill_capacity` before the next update.
