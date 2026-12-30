@@ -335,8 +335,9 @@ def get_rte_french_nuclear(start=None, end=None):
         if s.empty:
             return pd.Series(dtype=float, name="fr_nuclear")
         s = s.resample("30min").mean()
-    except Exception:
-        logger.exception("ENTSO-E A75: failed to fetch FR nuclear generation")
+    except Exception as exc:
+        # Not logger.exception: request errors quote the URL, which carries the API key.
+        logger.error("ENTSO-E A75: failed to fetch FR nuclear generation (%s)", type(exc).__name__)
         return pd.Series(dtype=float, name="fr_nuclear")
 
     # Forward-fill across the forecast window (up to end)
