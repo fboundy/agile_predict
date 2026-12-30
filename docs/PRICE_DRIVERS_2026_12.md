@@ -590,3 +590,25 @@ out changes MAE by +0.17 (95% −0.65 to +0.85).
   because both use the published features and removing it now would change them part way.
 - Blanking it only at forecast time looked better still. There is no reason for that to last, so it isn't proposed.
 - Prod keeps losing it now and then; on this evidence that does no harm.
+
+## 13. Long-memory model: live trial from the 04:15 run on 31 December (`prices/long_memory.py`)
+
+From the price-driver research of 30 December (reference scripts r9.py and iss5.py in the project's files). Dev only.
+Shadow column `gas_cont_long` is the plain average of `gas_cont` (§11) and a second model that remembers since March
+2024 instead of 60 days.
+
+- **Training:** LightGBM on hourly actuals (GB demand, wind, solar, nuclear; load less wind for FR, DE-LU, NL and
+  BE), target price ÷ (TTF in GBP + 12), rows weighted with a one-year half-life. No stored forecasts needed.
+- **Forecasting:** every input is a forecast stored with the run, never an actual. TTF is converted to GBP at the
+  rate of the last refit.
+- **Refit:** `manage.py fit_long_memory`, dev crontab, Mondays 01:30. It refetches 3 weeks into `logs/long_memory/`.
+  Rows need every input, so days with an ENTSO-E gap drop out (DE-LU wind was missing from 27 December at first fit).
+- **First fit:** 24,594 hours to 26 December. Last 14 days held out, on actual inputs: MAE 15.6, bias −11.4 £/MWh.
+
+Evidence from the research, not re-run here: two-year test error 5–10% below gas plus continental at 2–7 days. In a
+replay of dev forecasts since 16 November, MAE fell from 23.4 to 19.5 at 2–4 days and 30.8 to 24.6 at 5–7. The model
+alone read low (−19 and −14). The average cost more on the 6 cheapest slots at 2–4 days: 4.7 against 3.9.
+
+**Rule, fixed before the first run:** the first 14 full target days after it, 1–14 January, same slots. Propose it
+for prod only if MAE and RMSE are both below `gas_cont` at 1–4 and at 4–8 days, and the 6 cheapest slots cost no more
+than with `gas_cont`. Report bias too. `gas`, `gas_cont` and `gas_cont_day` and their rules are unchanged.

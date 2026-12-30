@@ -1168,6 +1168,43 @@ class ContinentalFeatureTests(TestCase):
         self.assertTrue(add_continental_features(self._frame(1, float("nan"), 0.3)).crh.isna().all())
 
 
+class LongMemoryTests(TestCase):
+    def _panel(self, days=40):
+        import numpy as np
+
+        index = pd.date_range("2026-10-20", periods=24 * days, freq="1h", tz="UTC")
+        rng = np.random.default_rng(0)
+        demand = 30000 + 8000 * np.sin(np.arange(len(index)) / 24 * 2 * np.pi) + rng.normal(0, 1500, len(index))
+        return pd.DataFrame({"demand": demand, "wind": 8000.0, "emb_wind": 2000.0, "solar": 0.0, "nuclear": 4000.0, "crh": 100.0}, index=index)
+
+    def test_training_target_uses_gas_known_at_issue(self):
+        from prices.management.commands.fit_long_memory import training_frame
+
+        panel = self._panel(10)
+        gas = pd.Series(range(20), index=pd.date_range("2026-10-15", periods=20), dtype=float)
+        df = training_frame(panel, pd.Series(100.0, index=panel.index), gas)
+        row = df.loc["2026-10-22 12:00+00:00"]
+        self.assertAlmostEqual(row.target, 100 / (gas["2026-10-20"] + 12))
+        self.assertEqual(row.resid_demand, row.demand - 12000)
+        self.assertEqual(row.hour, 13)  # BST
+
+    def test_prediction_follows_gas_in_pounds(self):
+        import tempfile
+        from pathlib import Path
+        from prices import long_memory
+        from prices.management.commands.fit_long_memory import fit, training_frame
+
+        panel = self._panel()
+        gas = pd.Series(50.0, index=pd.date_range("2026-10-10", periods=60))
+        df = training_frame(panel, panel["demand"] / 300, gas)
+        fc = df.assign(gas_ttf=60.0)[-48:]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(long_memory, "DATA_DIR", Path(tmp)):
+            fit(df).booster_.save_model(Path(tmp) / "model.txt")
+            (Path(tmp) / "meta.json").write_text('{"trained_to": "2026-11-28 23:00+00:00", "eur_gbp": 0.8}')
+            out = long_memory.predict_long_memory(fc)
+        self.assertLess((out / (fc["price"] * (48 + 12) / (50 + 12)) - 1).abs().mean(), 0.05)
+
+
 class GasRelativePredictionTests(TestCase):
     def test_level_follows_gas_below_the_training_range(self):
         import numpy as np

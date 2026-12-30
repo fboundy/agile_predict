@@ -38,6 +38,7 @@ from ...forecast_features import (
 )
 from ...continental import add_continental_features
 from ...external_forecasts import refresh_external_forecasts
+from ...long_memory import predict_long_memory
 from ...models import AgileData, ForecastData, Forecasts, History, PlotImage, PriceHistory, UpdateJob
 
 from config.utils import *
@@ -242,6 +243,10 @@ def continental_predictions(df, training_forecasts, prices, features, max_days, 
         cols = list(features) + extra
         train_X, train_y = build_training_data(train, training_forecasts, prices, cols, max_days)
         out[name] = gas_relative_prediction(train_X, train_y, latest_prediction_features(latest, cols))
+    try:  # §13; needs a model file the older trials don't
+        out["gas_cont_long"] = (out["gas_cont"] + predict_long_memory(latest)) / 2
+    except Exception:
+        logger.exception("Long-memory shadow candidate failed; skipping")
     return out
 
 
