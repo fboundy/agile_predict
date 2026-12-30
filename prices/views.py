@@ -2209,14 +2209,14 @@ class GraphV2View(V2NavMixin, TemplateView):
         _rank = {"fail": 0, "unknown": 1, "warn": 2, "ok": 3}
         _worst_health = lambda a, b: min([a, b], key=lambda h: _rank.get(h, 1))
 
-        # NESO consolidated: forecast data + OPMR
-        _neso_combined_health = _worst_health(_neso_health, _dc_health)
-        if _neso_combined_health == "ok":
-            _neso_combined_detail = "OK"
-        elif _neso_health != "ok":
-            _neso_combined_detail = _neso_detail()
+        # Elexon consolidated: demand forecast + daily capacity
+        _bmrs_combined_health = _worst_health(_bmrs_health, _dc_health)
+        if _bmrs_combined_health == "ok":
+            _bmrs_combined_detail = "OK"
+        elif _bmrs_health != "ok":
+            _bmrs_combined_detail = _src_detail("bmrs")
         else:
-            _neso_combined_detail = f"Dispatch cap: {_dc_rows} rows" if _dc_rows > 0 else _src_detail("neso_dc")
+            _bmrs_combined_detail = f"Dispatch cap: {_dc_rows} rows" if _dc_rows > 0 else _src_detail("neso_dc")
 
         # Open-Meteo consolidated: UK + France
         # Only include FR in the combined health if it has been fetched at least once.
@@ -2235,8 +2235,8 @@ class GraphV2View(V2NavMixin, TemplateView):
             _om_combined_detail = "OK"
 
         api_sources = [
-            {"name": "NESO", "health": _neso_combined_health, "detail": _neso_combined_detail},
-            {"name": "BMRS", "health": _bmrs_health, "detail": "OK" if _bmrs_health == "ok" else _src_detail("bmrs")},
+            {"name": "NESO", "health": _neso_health, "detail": "OK" if _neso_health == "ok" else _neso_detail()},
+            {"name": "BMRS", "health": _bmrs_combined_health, "detail": _bmrs_combined_detail},
             {"name": "Open-Meteo", "health": _om_combined_health, "detail": _om_combined_detail},
             {
                 "name": "Octopus",
