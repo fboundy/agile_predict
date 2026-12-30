@@ -1202,48 +1202,34 @@ class WorkerSubprocessTests(TestCase):
         self.assertIn("both attempts", job.error)
 
 
-class OpmrElexonFallbackTests(TestCase):
-    """NESO's OPMR file stopped updating on 22 Dec 2026 and ran out a week later."""
+class ElexonCapacityTests(TestCase):
+    def _capacity(self):
+        def rows(value):
+            # Issued on the 1st, 2nd and 5th, each covering 2-4 days ahead, one unit higher each time.
+            return pd.DataFrame([
+                {"publishTime": pd.Timestamp(f"2026-12-0{d} 09:00", tz="UTC"), "date": pd.Timestamp(f"2026-12-0{d + n}", tz="UTC"), "value": value + i}
+                for i, d in enumerate((1, 2, 5)) for n in (2, 3, 4)
+            ])
+        return {"surplus": rows(10000.0), "demand": rows(40000.0)}
 
-    def _fill(self, age_days, fail=False):
-        from unittest.mock import MagicMock
-        import config.utils as utils
+    def test_uses_the_latest_issue_known_at_the_time(self):
+        from config.utils import capacity_known_at
 
-        today = pd.Timestamp.now(tz="UTC").normalize()
-        df = pd.DataFrame(
-            {"Generator Availability": 50000.0, "Maximum I/C Import": 10000.0, "OPMR total": 6000.0,
-             "Constrained Plant": [2000.0, 4000.0], "National Surplus": 5000.0},
-            index=[today, today + pd.Timedelta("1D")],
-        )
+        out = capacity_known_at(self._capacity(), pd.Timestamp("2026-12-03 10:00", tz="UTC"))
+        self.assertEqual(out.loc["2026-12-03", "dispatchable_capacity"].item(), 50000)  # only the 1st covers it
+        self.assertEqual(out.loc["2026-12-05", "dispatchable_capacity"].item(), 50002)  # the 2nd supersedes it
+        self.assertEqual(out.loc["2026-12-05", "opmr_national_surplus"].item(), 10001)
+        self.assertEqual(out.index.max(), pd.Timestamp("2026-12-06", tz="UTC"), "nothing from the later issue")
 
-        def get(url, **kwargs):
-            if fail:
-                raise ConnectionError
-            field, value = ("surplus", 12000) if "OCNMFD" in url else ("demand", 40000)
-            days = [today + pd.Timedelta(days=n) for n in (1, 2)]
-            resp = MagicMock()
-            resp.json.return_value = [
-                {"publishTime": f"2026-12-30T0{i}:00:00Z", "forecastDate": f"{d:%Y-%m-%d}", field: value - 999 * (1 - i)}
-                for d in days for i in (0, 1)
-            ]
-            return resp
-
-        with patch.object(utils.requests, "get", side_effect=get):
-            return utils.fill_opmr_from_elexon(df, today - pd.Timedelta(days=age_days)), df
-
-    def test_fresh_file_only_has_its_gaps_filled(self):
-        out, df = self._fill(age_days=0)
-        self.assertEqual(list(out["Generator Availability"]), [50000, 50000, 52000])
-        last = out.iloc[-1]
-        self.assertEqual((last["Maximum I/C Import"], last["Constrained Plant"], last["National Surplus"]), (10000, 3000, 12000))
-
-    def test_stale_file_gives_way_to_elexon(self):
-        out, df = self._fill(age_days=8)
-        self.assertEqual(list(out["Generator Availability"]), [50000, 52000, 52000])
-
-    def test_elexon_failure_keeps_the_file(self):
-        out, df = self._fill(age_days=8, fail=True)
-        pd.testing.assert_frame_equal(out, df)
+    def test_backfill_rebuilds_stored_forecasts(self):
+        forecast = Forecasts.objects.create(name="2026-12-03 10:15")
+        Forecasts.objects.filter(id=forecast.id).update(created_at=pd.Timestamp("2026-12-03 10:15", tz="UTC"))
+        for day in (3, 9):
+            ForecastData.objects.create(forecast=forecast, date_time=pd.Timestamp(f"2026-12-0{day} 23:30", tz="UTC"), dispatchable_capacity=1,
+                                        bm_wind=0, solar=0, emb_wind=0, temp_2m=0, wind_10m=0, rad=0, demand=0)
+        with patch("prices.management.commands.backfill_capacity.get_elexon_capacity", return_value=self._capacity()):
+            call_command("backfill_capacity")
+        self.assertEqual(list(forecast.data.order_by("date_time").values_list("dispatchable_capacity", flat=True)), [50000, None])
 
 
 class FillEmbeddedForecastTests(TestCase):

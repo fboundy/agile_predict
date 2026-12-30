@@ -370,107 +370,48 @@ def get_rte_french_nuclear(start=None, end=None):
     return s
 
 
-# NESO renamed these OPMR fields around 2026-09-18 ("I/C" -> "IC"); map the new names
-# back to the ones the code uses so either spelling works.
-OPMR_COLUMN_RENAMES = {
-    "Maximum IC Import": "Maximum I/C Import",
-    "Maximum IC Export": "Maximum I/C Export",
-}
-
-
-OPMR_MAX_AGE = pd.Timedelta("2D")  # NESO publishes daily; it stopped from 22 Dec 2026 without an error
-
-
-def fill_opmr_from_elexon(df, published):
+def get_elexon_capacity(start, end):
     """
-    Fill the days NESO's OPMR file doesn't cover, or every day once the file is stale, from Elexon's 2-14 day
-    surplus (OCNMFD) and peak demand (NDFD) forecasts. OCNMFD is NESO's National Surplus (r 0.996), which is
-    availability - peak demand - OPMR, so surplus + peak stands in for availability net of OPMR. Elexon has no
-    constrained plant figure: the file's recent mean is used (prices moved 0.4 GBP/MWh in a replay).
-    df: one row per Date, sorted, constrained plant already numeric. published: time of the latest NESO file.
+    Every issue published between start and end of Elexon's 2-14 day daily forecasts of surplus (OCNMFD) and
+    peak demand (NDFD), as {field: rows of publishTime, date, value}. Raises if Elexon is unreachable.
     """
-    now = pd.Timestamp.now(tz="UTC")
-    try:
-        parts = {}
-        for dataset, field in (("OCNMFD", "surplus"), ("NDFD", "demand")):
-            # Three days of issues, because each covers 2-14 days ahead and today and tomorrow are needed too.
+    out = {}
+    for dataset, field in (("OCNMFD", "surplus"), ("NDFD", "demand")):
+        records = []
+        for chunk in pd.date_range(start, end, freq="7D"):
             resp = requests.get(
                 f"https://data.elexon.co.uk/bmrs/api/v1/datasets/{dataset}/stream",
-                params={"publishDateTimeFrom": f"{now - pd.Timedelta('3D'):%Y-%m-%dT%H:%MZ}", "publishDateTimeTo": f"{now:%Y-%m-%dT%H:%MZ}"},
-                timeout=30,
+                params={
+                    "publishDateTimeFrom": f"{chunk:%Y-%m-%dT%H:%MZ}",
+                    "publishDateTimeTo": f"{min(chunk + pd.Timedelta('7D'), end):%Y-%m-%dT%H:%MZ}",
+                },
+                timeout=60,
             )
             resp.raise_for_status()
-            rows = pd.DataFrame(resp.json()).sort_values("publishTime").drop_duplicates("forecastDate", keep="last")
-            parts[field] = pd.Series(rows[field].astype(float).values, index=pd.to_datetime(rows["forecastDate"], utc=True))
-        elexon = pd.DataFrame(parts).dropna()
-    except Exception:
-        logger.exception("Unable to fill OPMR from Elexon")
-        return df
-
-    fill = elexon if now - published > OPMR_MAX_AGE else elexon[~elexon.index.isin(df.index)]
-    if fill.empty:
-        return df
-    logger.warning("NESO OPMR last published %s; %d day(s) taken from Elexon", published, len(fill))
-    rows = pd.DataFrame({
-        "Generator Availability": fill["surplus"] + fill["demand"],
-        "Maximum I/C Import": df["Maximum I/C Import"].iloc[-1],
-        "OPMR total": 0.0,
-        "Constrained Plant": df["Constrained Plant"].mean(),
-        "National Surplus": fill["surplus"],
-    })
-    return pd.concat([df[~df.index.isin(fill.index)], rows]).sort_index()
-
-
-def get_neso_opmr(start=None, end=None):
-    """
-    Fetch NESO OPMR component fields for each target date.
-
-    Returns a DataFrame indexed by UTC-normalised date with columns:
-      gen_availability, max_ic_import, opmr_total, constrained_plant
-
-    Callers compute the per-slot surplus themselves as:
-      gen_availability + max_ic_import - slot_demand - opmr_total - constrained_plant
-    This avoids the old bias of anchoring to peak demand for every half-hourly slot.
-    """
-    try:
-        url = "https://api.neso.energy/api/3/action/datastore_search"
-        params = {
-            "resource_id": "0eede912-8820-4c66-a58a-f7436d36b95f",
-            "limit": 100,
-            "sort": "_id desc",
-        }
-        response = requests.get(url, params=params, timeout=30)
-        response.raise_for_status()
-        records = response.json().get("result", {}).get("records", [])
-        if not records:
-            return pd.DataFrame()
-        df = pd.DataFrame(records).rename(columns=OPMR_COLUMN_RENAMES)
-        df["Date"]         = pd.to_datetime(df["Date"], utc=True)
-        df["Publish Date"] = pd.to_datetime(df["Publish Date"], utc=True)
-        for col in ["Generator Availability", "Maximum I/C Import", "OPMR total", "Constrained Plant"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-        df["Constrained Plant"] = df["Constrained Plant"].fillna(0)
-        df = df.sort_values("Publish Date").drop_duplicates(subset="Date", keep="last")
-        df = df.set_index("Date").sort_index()
-        df = fill_opmr_from_elexon(df, df["Publish Date"].max())
-        today = pd.Timestamp.now(tz="UTC").normalize()
-        df = df[df.index >= today - pd.Timedelta("1d")]
-    except Exception:
-        logger.exception("Unable to download NESO OPMR data")
-        return pd.DataFrame()
-
-    if len(df) == 0:
-        return pd.DataFrame()
-
-    out = pd.DataFrame({
-        "gen_availability":   df["Generator Availability"],
-        "max_ic_import":      df["Maximum I/C Import"],
-        "opmr_total":         df["OPMR total"],
-        "constrained_plant":  df["Constrained Plant"],
-        "national_surplus":   df["National Surplus"],
-    })
-    out.index = out.index.normalize()
+            records += resp.json()
+        rows = pd.DataFrame(records)
+        out[field] = pd.DataFrame({
+            "publishTime": pd.to_datetime(rows["publishTime"], utc=True),
+            "date": pd.to_datetime(rows["forecastDate"], utc=True),
+            "value": rows[field].astype(float),
+        }).sort_values("publishTime")
     return out
+
+
+def capacity_known_at(capacity, when):
+    """
+    Daily capacity inputs as known at a time, by UTC date. Surplus is availability less peak demand and reserve,
+    so adding peak demand back leaves capacity net of reserve. Uses the last 3 days' issues, because each one
+    starts 2 days ahead and today and tomorrow are needed too.
+    """
+    latest = {}
+    for field, rows in capacity.items():
+        known = rows[(rows["publishTime"] <= when) & (rows["publishTime"] > when - pd.Timedelta("3D"))]
+        latest[field] = known.drop_duplicates("date", keep="last").set_index("date")["value"]
+    return pd.DataFrame({
+        "dispatchable_capacity": latest["surplus"] + latest["demand"],
+        "opmr_national_surplus": latest["surplus"],
+    })
 
 
 def get_melngc_margin():
@@ -479,7 +420,7 @@ def get_melngc_margin():
 
     Returns a Series of indicatedMargin (MW) indexed by UTC startTime for ~30 hours.
     This uses actual dispatch forecasts rather than available capacity, so it's on a
-    larger absolute scale than OPMR-derived surplus — stored as a SEPARATE feature.
+    larger absolute scale than the daily surplus — stored as a SEPARATE feature.
     """
     try:
         resp = requests.get(
@@ -1063,34 +1004,20 @@ def get_latest_forecast():
         source_rows["rte_nuclear"] = 0
         source_details["rte_nuclear"] = {"label": "ENTSO-E FR nuclear", "rows": 0, "error": "no data", "fallback": False}
 
-    # NESO OPMR — per-slot surplus: gen_availability + max_ic - slot_demand - opmr_total
-    # Uses each slot's own demand forecast rather than the daily peak demand, which removes
-    # the systematic bias that arose from applying a peak-anchored value to overnight slots.
-    opmr_daily = get_neso_opmr()
-    if not opmr_daily.empty and "demand" in df.columns:
-        # Normalise slot index to UTC midnight to match the OPMR daily index.
-        # df.index may be GB-timezone (BST = UTC+1); normalize() without tz conversion
-        # would give midnight GB which is off by one hour from midnight UTC.
-        slot_dates = df.index.tz_convert("UTC").normalize()
-        def _align(col):
-            s = opmr_daily[col]
-            s = s[~s.index.duplicated(keep="last")]
-            return s.reindex(slot_dates).values
-
-        df["dispatchable_capacity"] = (
-            _align("gen_availability")
-            + _align("max_ic_import")
-            - _align("opmr_total")
-            - _align("constrained_plant")
-        )
-        df["opmr_national_surplus"] = _align("national_surplus")
-        source_rows["neso_dc"]   = int(df["dispatchable_capacity"].notna().sum())
-        source_details["neso_dc"] = {"label": "NESO Dispatch Cap.", "rows": source_rows["neso_dc"], "error": None, "fallback": False}
-    else:
-        df["dispatchable_capacity"] = np.nan
-        df["opmr_national_surplus"] = np.nan
-        source_rows["neso_dc"]   = 0
-        source_details["neso_dc"] = {"label": "NESO Dispatch Cap.", "rows": 0, "error": "no data", "fallback": False}
+    # Daily capacity net of reserve, and surplus over peak demand (Elexon). Optional: left blank on failure.
+    now = pd.Timestamp.now(tz="UTC")
+    try:
+        daily = capacity_known_at(get_elexon_capacity(now - pd.Timedelta("3D"), now), now)
+        capacity_error = None
+    except Exception:
+        logger.exception("Unable to download Elexon capacity forecasts")
+        daily = pd.DataFrame(columns=["dispatchable_capacity", "opmr_national_surplus"], dtype=float)
+        capacity_error = "no data"
+    for col in daily:
+        # Convert first: df.index may be GB time, and midnight GB is not midnight UTC in summer.
+        df[col] = daily[col].reindex(df.index.tz_convert("UTC").normalize()).to_numpy(dtype=float)
+    source_rows["neso_dc"] = int(df["dispatchable_capacity"].notna().sum())
+    source_details["neso_dc"] = {"label": "Elexon Dispatch Cap.", "rows": source_rows["neso_dc"], "error": capacity_error, "fallback": False}
 
     # MELNGC — BMRS indicated day-ahead margin at settlement-period resolution (~30 h).
     # Separate feature from dispatchable_capacity: uses actual dispatch forecasts so it's on a

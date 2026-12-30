@@ -6,8 +6,8 @@ Forecasts Octopus Agile electricity import and export prices up to 14 days ahead
 
 | Source | Data |
 |---|---|
-| [Elexon BMRS](https://bmrs.elexon.co.uk/) | UK nuclear availability, demand |
-| [NESO](https://www.nationalgrideso.com/data-portal) | Wind, solar, embedded wind and demand forecasts; daily operating margin reserve (OPMR) |
+| [Elexon BMRS](https://bmrs.elexon.co.uk/) | UK nuclear availability, demand, daily generation capacity |
+| [NESO](https://www.nationalgrideso.com/data-portal) | Wind, solar, embedded wind and demand forecasts |
 | [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/) | French nuclear generation (interconnector signal) |
 | [Open-Meteo](https://open-meteo.com) | UK and French temperature, wind speed, radiation (forecast + ensemble); NW-Europe 100 m wind (ECMWF) |
 | [Octopus Energy](https://developer.octopus.energy/docs/api/) | Agile tariff prices (actuals) |
