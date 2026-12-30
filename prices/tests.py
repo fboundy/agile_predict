@@ -1144,6 +1144,50 @@ class WorkerSubprocessTests(TestCase):
         self.assertIn("both attempts", job.error)
 
 
+class OpmrElexonFallbackTests(TestCase):
+    """NESO's OPMR file stopped updating on 22 Dec 2026 and ran out a week later."""
+
+    def _fill(self, age_days, fail=False):
+        from unittest.mock import MagicMock
+        import config.utils as utils
+
+        today = pd.Timestamp.now(tz="UTC").normalize()
+        df = pd.DataFrame(
+            {"Generator Availability": 50000.0, "Maximum I/C Import": 10000.0, "OPMR total": 6000.0,
+             "Constrained Plant": [2000.0, 4000.0], "National Surplus": 5000.0},
+            index=[today, today + pd.Timedelta("1D")],
+        )
+
+        def get(url, **kwargs):
+            if fail:
+                raise ConnectionError
+            field, value = ("surplus", 12000) if "OCNMFD" in url else ("demand", 40000)
+            days = [today + pd.Timedelta(days=n) for n in (1, 2)]
+            resp = MagicMock()
+            resp.json.return_value = [
+                {"publishTime": f"2026-12-30T0{i}:00:00Z", "forecastDate": f"{d:%Y-%m-%d}", field: value - 999 * (1 - i)}
+                for d in days for i in (0, 1)
+            ]
+            return resp
+
+        with patch.object(utils.requests, "get", side_effect=get):
+            return utils.fill_opmr_from_elexon(df, today - pd.Timedelta(days=age_days)), df
+
+    def test_fresh_file_only_has_its_gaps_filled(self):
+        out, df = self._fill(age_days=0)
+        self.assertEqual(list(out["Generator Availability"]), [50000, 50000, 52000])
+        last = out.iloc[-1]
+        self.assertEqual((last["Maximum I/C Import"], last["Constrained Plant"], last["National Surplus"]), (10000, 3000, 12000))
+
+    def test_stale_file_gives_way_to_elexon(self):
+        out, df = self._fill(age_days=8)
+        self.assertEqual(list(out["Generator Availability"]), [50000, 52000, 52000])
+
+    def test_elexon_failure_keeps_the_file(self):
+        out, df = self._fill(age_days=8, fail=True)
+        pd.testing.assert_frame_equal(out, df)
+
+
 class FillEmbeddedForecastTests(TestCase):
     """NESO's embedded wind/solar feed stops at the calendar year end (Dec 2026)."""
 
