@@ -149,7 +149,7 @@ class ForecastData(models.Model):
     wind_10m = models.FloatField()
     rad = models.FloatField()
     demand = models.FloatField()
-    fr_nuclear = models.FloatField(null=True, blank=True)
+    fr_nuclear = models.FloatField(null=True, blank=True)  # no longer collected or used, Dec 2026
     dispatchable_capacity = models.FloatField(null=True, blank=True)
     opmr_national_surplus = models.FloatField(null=True, blank=True)
     melngc_margin = models.FloatField(null=True, blank=True)

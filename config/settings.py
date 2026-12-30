@@ -36,7 +36,6 @@ ENV = env("ENV", default="production")
 
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["agilepredict.com", ".agilepredict.com", ".fly.dev"])
 UPDATE_TOKEN = env("UPDATE_TOKEN", default="")
-ENTSOE_API_KEY = env("ENTSOE_API_KEY", default="")
 
 # --- Costs/revenue page (dev-only UI; webhook lives on prod) ---
 # Ko-fi webhook shared secret (from the Ko-fi dashboard's webhook settings).

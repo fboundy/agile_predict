@@ -2109,7 +2109,6 @@ class GraphV2View(V2NavMixin, TemplateView):
         _stored_forecast_rows = job_api_status.get("forecast_rows", -1)
         _bmrs_rows = source_rows.get("bmrs", -1)
         _om_rows = source_rows.get("openmeteo", -1)
-        _rte_rows = source_rows.get("rte_nuclear", -1)
         _dc_rows = source_rows.get("neso_dc", -1)
         _om_fr_rows = source_rows.get("openmeteo_fr", -1)
 
@@ -2145,7 +2144,6 @@ class GraphV2View(V2NavMixin, TemplateView):
 
         _bmrs_health = _bin_health(_bmrs_rows, _BMRS_THRESHOLD)
         _om_health = _bin_health(_om_rows, _NESO_THRESHOLD)
-        _rte_health = _bin_health(_rte_rows, 24)      # ≥24 rows = at least 12h of 30-min data
         _dc_health = _bin_health(_dc_rows, 14)   # ≥14 rows = at least 7 days broadcast
         _om_fr_health = _bin_health(_om_fr_rows, 336)  # ≥336 rows = at least 7 days of 30-min data
 
@@ -2243,13 +2241,6 @@ class GraphV2View(V2NavMixin, TemplateView):
                 "health": _octopus_health,
                 "detail": "OK" if _octopus_health == "ok" else (
                     f"stale: {int(_octopus_hours_old)}h old" if _octopus_hours_old is not None else "no data"
-                ),
-            },
-            {
-                "name": "FR nuclear",
-                "health": _rte_health,
-                "detail": "OK" if _rte_health == "ok" else (
-                    f"{_rte_rows} rows" if _rte_rows > 0 else _src_detail("rte_nuclear")
                 ),
             },
         ]

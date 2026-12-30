@@ -275,83 +275,6 @@ def get_open_meteo_eu_wind(url="https://api.open-meteo.com/v1/forecast", variabl
         return pd.Series(dtype=float, name="eu_wind_cf")
 
 
-def _parse_entsoe_qty(xml_text):
-    """Parse ENTSO-E generation XML into a UTC-indexed Series of quantities."""
-    from xml.etree import ElementTree as ET
-    root = ET.fromstring(xml_text)
-    if "Acknowledgement" in root.tag:
-        return pd.Series(dtype=float)
-    records = []
-    for ts in root.findall(".//{*}TimeSeries"):
-        for period in ts.findall("{*}Period"):
-            start_el = period.find("{*}timeInterval/{*}start")
-            res_el   = period.find("{*}resolution")
-            if start_el is None or res_el is None:
-                continue
-            start_ts = pd.Timestamp(start_el.text, tz="UTC")
-            minutes  = {"PT60M": 60, "PT30M": 30, "PT15M": 15}.get(res_el.text, 60)
-            for point in period.findall("{*}Point"):
-                pos_el = point.find("{*}position")
-                qty_el = point.find("{*}quantity")
-                if pos_el is None or qty_el is None:
-                    continue
-                ts_val = start_ts + pd.Timedelta(minutes=minutes * (int(pos_el.text) - 1))
-                records.append({"ts": ts_val, "qty": float(qty_el.text)})
-    if not records:
-        return pd.Series(dtype=float)
-    return pd.DataFrame(records).set_index("ts")["qty"].sort_index()
-
-
-def get_rte_french_nuclear(start=None, end=None):
-    """
-    Fetch French nuclear actual generation from ENTSO-E (A75, psrType B14).
-    Fetches the last 3 days of actuals (R-0 from ENTSO-E), resamples to 30-min,
-    and forward-fills across the forecast window.
-    Returns a Series indexed by UTC timestamps named 'fr_nuclear'.
-
-    Replaces the previous RTE eco2mix source, which has a ~5-month publication
-    delay and was returning January 2026 values in June 2026.
-    """
-    from django.conf import settings
-    token = getattr(settings, "ENTSOE_API_KEY", "")
-    if not token:
-        return pd.Series(dtype=float, name="fr_nuclear")
-
-    try:
-        now = pd.Timestamp.now(tz="UTC")
-        p_start = (now - pd.Timedelta("3d")).normalize()
-        p_end   = now.normalize() + pd.Timedelta("1d")
-        resp = requests.get("https://web-api.tp.entsoe.eu/api", params={
-            "securityToken": token,
-            "documentType":  "A75",
-            "processType":   "A16",
-            "in_Domain":     "10YFR-RTE------C",
-            "psrType":       "B14",
-            "periodStart":   p_start.strftime("%Y%m%d%H%M"),
-            "periodEnd":     p_end.strftime("%Y%m%d%H%M"),
-        }, timeout=30)
-        resp.raise_for_status()
-        s = _parse_entsoe_qty(resp.text)
-        if s.empty:
-            return pd.Series(dtype=float, name="fr_nuclear")
-        s = s.resample("30min").mean()
-    except Exception as exc:
-        # Not logger.exception: request errors quote the URL, which carries the API key.
-        logger.error("ENTSO-E A75: failed to fetch FR nuclear generation (%s)", type(exc).__name__)
-        return pd.Series(dtype=float, name="fr_nuclear")
-
-    # Forward-fill across the forecast window (up to end)
-    if start is not None and end is not None:
-        idx = pd.date_range(
-            start=pd.Timestamp(start).tz_convert("UTC"),
-            end=pd.Timestamp(end).tz_convert("UTC"),
-            freq="30min",
-        )
-        s = s.reindex(idx.union(s.index)).ffill().reindex(idx)
-    s.name = "fr_nuclear"
-    return s
-
-
 # NESO renamed these OPMR fields around 2026-09-18 ("I/C" -> "IC"); map the new names
 # back to the ones the code uses so either spelling works.
 OPMR_COLUMN_RENAMES = {
@@ -1034,17 +957,6 @@ def get_latest_forecast():
 
     df["gas_ttf"] = gas_ttf_at(pd.Timestamp.now(tz="UTC"))
 
-    # French nuclear actual generation (ENTSO-E A75) — optional, nullable
-    fr_nuc = get_rte_french_nuclear(start=df.index.min(), end=df.index.max())
-    if len(fr_nuc) > 0:
-        df["fr_nuclear"] = fr_nuc.reindex(df.index, method="ffill")
-        source_rows["rte_nuclear"] = int(fr_nuc.notna().sum())
-        source_details["rte_nuclear"] = {"label": "ENTSO-E FR nuclear", "rows": source_rows["rte_nuclear"], "error": None, "fallback": False}
-    else:
-        df["fr_nuclear"] = np.nan
-        source_rows["rte_nuclear"] = 0
-        source_details["rte_nuclear"] = {"label": "ENTSO-E FR nuclear", "rows": 0, "error": "no data", "fallback": False}
-
     # NESO OPMR — per-slot surplus: gen_availability + max_ic - slot_demand - opmr_total
     # Uses each slot's own demand forecast rather than the daily peak demand, which removes
     # the systematic bias that arose from applying a peak-anchored value to overnight slots.
@@ -1122,7 +1034,7 @@ def get_latest_forecast():
         df.index = pd.to_datetime(df.index).tz_convert("GB")
         df.drop(["date_time"], axis=1, inplace=True)
 
-        # dropna only on required columns; fr_nuclear and dispatchable_capacity are optional
+        # dropna only on required columns; the rest, such as dispatchable_capacity, are optional
         return df.sort_index().dropna(subset=all_cols), missing_cols, source_rows, source_details
 
 

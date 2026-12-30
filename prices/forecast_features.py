@@ -47,19 +47,16 @@ EXPERIMENT_FEATURE_SETS = {
     "nuclear":              _BASE + ["nuclear"],
     "gas_ttf":              _BASE + ["gas_ttf"],
     "gas_av":               _BASE + ["gas_availability"],
-    "fr_nuclear":           _BASE + ["fr_nuclear"],
 
     # ── Two-category combinations ─────────────────────────────────────────
     "fr_weather_gas":       _BASE + _FR_WEATHER + ["gas_ttf"],
-    "fr_weather_nuclear":   _BASE + _FR_WEATHER + ["fr_nuclear"],
     "fuel":                 _BASE + _FUEL,
     "fr_weather_fuel":      _BASE + _FR_WEATHER + _FUEL,
     "uk_weather_fuel":      _BASE + _UK_WEATHER + _FUEL,
 
     # ── Full combinations ─────────────────────────────────────────────────
-    "full_fr":              _BASE + _FR_WEATHER + _FUEL + ["fr_nuclear"],
-    "full_fr_eu":           _BASE + _FR_WEATHER + _FUEL + ["fr_nuclear", "eu_wind_cf", "resid_demand"],  # + continental wind belt, residual demand (docs/PRICE_DRIVERS_2026_12.md §6)
-    "full":                 _BASE + _FR_WEATHER + _UK_WEATHER + _FUEL + ["fr_nuclear"],
+    "full_fr_eu":           _BASE + _FR_WEATHER + _FUEL + ["eu_wind_cf", "resid_demand"],  # + continental wind belt, residual demand (docs/PRICE_DRIVERS_2026_12.md §6)
+    "full":                 _BASE + _FR_WEATHER + _UK_WEATHER + _FUEL,
 
     # ── Accumulating (insufficient history to evaluate yet) ───────────────
     "melngc":               _BASE + ["melngc_margin"],

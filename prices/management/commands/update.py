@@ -1225,7 +1225,7 @@ class Command(BaseCommand):
                             "day_ahead_extra_trees",
                             "plunge_probability",
                             "shap_top_features",
-                            *[c for c in ("gas_availability", "fr_nuclear", "dispatchable_capacity", "opmr_national_surplus", "melngc_margin", "fr_wind", "fr_rad", "eu_wind_cf") if c in fc.columns],
+                            *[c for c in ("gas_availability", "dispatchable_capacity", "opmr_national_surplus", "melngc_margin", "fr_wind", "fr_rad", "eu_wind_cf") if c in fc.columns],
                         ]
                     ]
 

@@ -475,8 +475,8 @@ class ForecastFeatureTests(TestCase):
         self.assertTrue(pd.isna(cf[5]))
         self.assertAlmostEqual(float(wind_capacity_factor(7.5)), (7.5**3 - 27) / (12**3 - 27))
 
-    def test_full_fr_eu_is_full_fr_plus_continental_wind_and_residual_demand(self):
-        self.assertEqual(resolve_feature_columns("full_fr_eu"), resolve_feature_columns("full_fr") + ["eu_wind_cf", "resid_demand"])
+    def test_full_fr_eu_is_weather_and_fuel_plus_continental_wind_and_residual_demand(self):
+        self.assertEqual(resolve_feature_columns("full_fr_eu"), resolve_feature_columns("fr_weather_fuel") + ["eu_wind_cf", "resid_demand"])
 
     def test_residual_demand_is_the_same_for_training_and_latest_rows(self):
         now = pd.Timestamp("2026-12-22T10:15Z")
