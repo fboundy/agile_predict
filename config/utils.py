@@ -336,28 +336,41 @@ def get_rte_french_nuclear(start=None, end=None):
     if not token:
         return pd.Series(dtype=float, name="fr_nuclear")
 
-    try:
-        now = pd.Timestamp.now(tz="UTC")
-        p_start = (now - pd.Timedelta("3d")).normalize()
-        p_end   = now.normalize() + pd.Timedelta("1d")
-        resp = requests.get("https://web-api.tp.entsoe.eu/api", params={
-            "securityToken": token,
-            "documentType":  "A75",
-            "processType":   "A16",
-            "in_Domain":     "10YFR-RTE------C",
-            "psrType":       "B14",
-            "periodStart":   p_start.strftime("%Y%m%d%H%M"),
-            "periodEnd":     p_end.strftime("%Y%m%d%H%M"),
-        }, timeout=30)
-        resp.raise_for_status()
-        s = _parse_entsoe_qty(resp.text)
-        if s.empty:
-            return pd.Series(dtype=float, name="fr_nuclear")
+    now = pd.Timestamp.now(tz="UTC")
+    s = pd.Series(dtype=float)
+    # ENTSO-E answers slowly and often with a 5xx: over a third of prod runs lost this input in late Dec 2026.
+    for attempt in range(3):
+        try:
+            resp = requests.get("https://web-api.tp.entsoe.eu/api", params={
+                "securityToken": token,
+                "documentType":  "A75",
+                "processType":   "A16",
+                "in_Domain":     "10YFR-RTE------C",
+                "psrType":       "B14",
+                "periodStart":   (now - pd.Timedelta("3d")).normalize().strftime("%Y%m%d%H%M"),
+                "periodEnd":     (now.normalize() + pd.Timedelta("1d")).strftime("%Y%m%d%H%M"),
+            }, timeout=30)
+            resp.raise_for_status()
+            s = _parse_entsoe_qty(resp.text)
+            break
+        except Exception as exc:
+            # Not logger.exception: request errors quote the URL, which carries the API key.
+            logger.warning("ENTSO-E A75: attempt %s to fetch FR nuclear generation failed (%s)", attempt + 1, type(exc).__name__)
+            time.sleep(5)
+
+    if not s.empty:
         s = s.resample("30min").mean()
-    except Exception as exc:
-        # Not logger.exception: request errors quote the URL, which carries the API key.
-        logger.error("ENTSO-E A75: failed to fetch FR nuclear generation (%s)", type(exc).__name__)
-        return pd.Series(dtype=float, name="fr_nuclear")
+    else:
+        # The last run that got it: output moves slowly, and later slots are forward-filled anyway.
+        last = (
+            ForecastData.objects.filter(forecast__created_at__gte=now - pd.Timedelta("3d"), fr_nuclear__range=(1, 1e6))  # upper bound: Postgres stores a failed fetch as NaN and sorts it above every number
+            .order_by("-forecast__created_at", "-date_time").values_list("fr_nuclear", flat=True).first()
+        )
+        if last is None or start is None:
+            logger.error("ENTSO-E A75: no FR nuclear generation, and none stored in the last 3 days")
+            return pd.Series(dtype=float, name="fr_nuclear")
+        logger.warning("ENTSO-E A75: using the last stored FR nuclear generation, %.0f MW", last)
+        s = pd.Series([last], index=[pd.Timestamp(start).tz_convert("UTC")])
 
     # Forward-fill across the forecast window (up to end)
     if start is not None and end is not None:

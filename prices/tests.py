@@ -1227,6 +1227,37 @@ class WorkerSubprocessTests(TestCase):
         self.assertIn("both attempts", job.error)
 
 
+class FrenchNuclearTests(TestCase):
+    XML = (
+        '<GL_MarketDocument xmlns="x"><TimeSeries><Period><timeInterval><start>2026-12-30T00:00Z</start></timeInterval>'
+        "<resolution>PT60M</resolution><Point><position>1</position><quantity>50000</quantity></Point></Period></TimeSeries></GL_MarketDocument>"
+    )
+
+    def _fetch(self, *outcomes):
+        from unittest.mock import MagicMock
+        import config.utils as utils
+
+        idx = pd.date_range("2026-12-30", periods=4, freq="30min", tz="UTC")
+        with patch.object(utils.requests, "get", side_effect=[o if isinstance(o, Exception) else MagicMock(text=o) for o in outcomes]), \
+             patch.object(utils.time, "sleep"), self.settings(ENTSOE_API_KEY="SECRETKEY"), self.assertLogs("config.utils") as logs:
+            out = utils.get_rte_french_nuclear(start=idx[0], end=idx[-1])
+        self.assertNotIn("SECRETKEY", "".join(logs.output))
+        return out
+
+    def test_a_failed_request_is_retried(self):
+        out = self._fetch(ConnectionError("securityToken=SECRETKEY"), self.XML)
+        self.assertEqual(list(out), [50000] * 4)
+
+    def test_falls_back_to_the_last_stored_value(self):
+        forecast = Forecasts.objects.create(name="2026-12-30 06:15")
+        ForecastData.objects.create(forecast=forecast, date_time=pd.Timestamp("2026-12-30 06:30", tz="UTC"), fr_nuclear=48000,
+                                    bm_wind=0, solar=0, emb_wind=0, temp_2m=0, wind_10m=0, rad=0, demand=0)
+        self.assertEqual(list(self._fetch(*[ConnectionError("SECRETKEY")] * 3)), [48000] * 4)
+
+    def test_empty_when_nothing_is_stored(self):
+        self.assertTrue(self._fetch(*[ConnectionError("SECRETKEY")] * 3).empty)
+
+
 class ElexonCapacityTests(TestCase):
     def _capacity(self):
         def rows(value):
