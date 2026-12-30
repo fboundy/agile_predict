@@ -36,6 +36,7 @@ from ...forecast_features import (
     resolve_feature_columns,
     select_daily_training_forecasts,
 )
+from ...continental import add_continental_features
 from ...external_forecasts import refresh_external_forecasts
 from ...models import AgileData, ForecastData, Forecasts, History, PlotImage, PriceHistory, UpdateJob
 
@@ -223,6 +224,25 @@ def gas_relative_prediction(train_X, train_y, fc_X):
     ratio = train_y / (train_X["gas_ttf"] + GAS_OFFSET)
     weights = np.maximum(1.0, ((ratio - ratio.mean()) / ratio.std()).abs())
     return predict_day_ahead_ensemble(fit_day_ahead_ensemble(train_X, ratio, weights), fc_X) * (fc_X["gas_ttf"] + GAS_OFFSET)
+
+
+# Continental trial (docs/PRICE_DRIVERS_2026_12.md §11): extra features on top of the "gas" candidate.
+CONTINENTAL_EXTRAS = {
+    "gas_cont": ["crh", "crd"],
+    "gas_cont_day": ["crh", "crd", "rd_mean", "rd_min", "rd_max"],
+}
+
+
+def continental_predictions(df, training_forecasts, prices, features, max_days, fc):
+    """Predict fc with the "gas" target and each set of continental features; one column per candidate."""
+    train = add_continental_features(df[df["forecast_id"].isin(training_forecasts.index)])
+    latest = add_continental_features(fc.assign(forecast_id=0)).reindex(fc.index)
+    out = pd.DataFrame(index=fc.index)
+    for name, extra in CONTINENTAL_EXTRAS.items():
+        cols = list(features) + extra
+        train_X, train_y = build_training_data(train, training_forecasts, prices, cols, max_days)
+        out[name] = gas_relative_prediction(train_X, train_y, latest_prediction_features(latest, cols))
+    return out
 
 
 def edge_correction(train_resid, train_price, resid):
@@ -1169,6 +1189,12 @@ class Command(BaseCommand):
                                 _edge = edge_correction(train_X["resid_demand"], train_y, fc["resid_demand"])
                                 _shadow["edge_half"] = fc["day_ahead"] + (_edge["edge"] / 2).clip(-train_y.std(), train_y.std())
                                 _shadow["gas"] = gas_relative_prediction(train_X, train_y, latest_prediction_features(fc, train_X.columns))
+                                try:  # on its own, so a failure can't cost the running trials their file
+                                    _started = time.monotonic()
+                                    _shadow = _shadow.join(continental_predictions(df, ff_train, prices, train_X.columns, max_days, fc))
+                                    logger.info("Continental shadow candidates elapsed_seconds=%.2f", time.monotonic() - _started)
+                                except Exception:
+                                    logger.exception("Continental shadow candidates failed; skipping")
                                 _shadow = _shadow.join(_edge).join(fc[["day_ahead_low", "day_ahead_high"]])
                                 os.makedirs(os.path.join(log_dir, "shadow"), exist_ok=True)
                                 _shadow.to_csv(os.path.join(log_dir, "shadow", new_name.replace(":", "") + ".csv"))

@@ -1143,6 +1143,31 @@ class NesoCsvFallbackTests(TestCase):
         self.assertFalse(np.isnan(preds).any(), "ensemble must impute rather than emit NaN")
 
 
+class ContinentalFeatureTests(TestCase):
+    def _frame(self, forecast_id, temp, wind):
+        index = pd.date_range("2027-01-04 16:00", periods=96, freq="30min", tz="UTC")
+        return pd.DataFrame({"forecast_id": forecast_id, "eu_temp": temp, "eu_wind_grid": wind,
+                             "resid_demand": range(96)}, index=index)
+
+    def test_cold_and_calm_means_more_residual_demand(self):
+        from prices.continental import add_continental_features
+
+        df = pd.concat([self._frame(1, 10.0, 0.6), self._frame(2, -2.0, 0.1)])
+        out = add_continental_features(df.sample(frac=1, random_state=0))
+        self.assertEqual(len(out), len(df))
+        mild, cold = (out[out.forecast_id == i] for i in (1, 2))
+        self.assertGreater((cold.crh - mild.crh).min(), 20)
+        first_day = mild[mild.index < "2027-01-05"]
+        self.assertEqual(first_day.crd.nunique(), 1)
+        self.assertAlmostEqual(first_day.crd.iloc[0], first_day.crh.mean())
+        self.assertEqual((first_day.rd_min.iloc[0], first_day.rd_max.iloc[0]), (0, 15))
+
+    def test_missing_weather_stays_missing(self):
+        from prices.continental import add_continental_features
+
+        self.assertTrue(add_continental_features(self._frame(1, float("nan"), 0.3)).crh.isna().all())
+
+
 class GasRelativePredictionTests(TestCase):
     def test_level_follows_gas_below_the_training_range(self):
         import numpy as np

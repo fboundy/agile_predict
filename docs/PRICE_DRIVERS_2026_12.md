@@ -557,3 +557,22 @@ Surplus + peak demand is the same measure as before at the same accuracy, so dev
 terms are gone, so the level is lower by about 5 GW. Surplus alone was worse beyond 8 days before 7 December.
 No accuracy gain is expected; the point is not to depend on NESO's file. Prod still has the fallback (v173). To
 move prod: deploy commit d876b81, then run `backfill_capacity` before the next update.
+
+## 11. Continental residual demand: live trial from 30 December (`prices/continental.py`)
+
+From the feature search (report: "Find missing price-driving features", 30 December). Dev only; the published
+forecast is unchanged. Two shadow columns, both with the `gas` target and the published features plus:
+
+- `gas_cont`: `crh`, forecast continental load less wind (FR, DE-LU, NL, BE; GW), and `crd`, its daily mean.
+- `gas_cont_day`: those, plus the daily mean, min and max of `resid_demand`.
+
+Load and wind come from LightGBM models of the forecast weather already stored (`eu_temp`, `eu_wind_grid`) and the
+calendar, fitted on ENTSO-E actuals from March 2024 to 21 December (`analysis/continental_2026_12/fit.py`). Held-out
+last 61 days, with near-actual weather: load MAE 4.1 GW on 141 GW, wind 5.1 GW on 30 GW. Refit quarterly.
+
+Look-ahead: rows stored before 20 December hold short-lead weather. That is about right for training rows
+(22–46 h ahead), but not for scoring old forecasts at longer leads.
+
+**Rule, fixed by the search before the first run:** the first 14 full target days after it, same slots. Propose a
+column for prod only if MAE and RMSE are both below `gas` at 1–4 and at 4–8 days, and the 6 cheapest slots cost no
+more. The `gas` trial and its rule (§9) are unchanged. The two fits add about 5 s to a run.
