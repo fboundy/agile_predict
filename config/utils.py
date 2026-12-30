@@ -378,6 +378,49 @@ OPMR_COLUMN_RENAMES = {
 }
 
 
+OPMR_MAX_AGE = pd.Timedelta("2D")  # NESO publishes daily; it stopped from 22 Dec 2026 without an error
+
+
+def fill_opmr_from_elexon(df, published):
+    """
+    Fill the days NESO's OPMR file doesn't cover, or every day once the file is stale, from Elexon's 2-14 day
+    surplus (OCNMFD) and peak demand (NDFD) forecasts. OCNMFD is NESO's National Surplus (r 0.996), which is
+    availability - peak demand - OPMR, so surplus + peak stands in for availability net of OPMR. Elexon has no
+    constrained plant figure: the file's recent mean is used (prices moved 0.4 GBP/MWh in a replay).
+    df: one row per Date, sorted, constrained plant already numeric. published: time of the latest NESO file.
+    """
+    now = pd.Timestamp.now(tz="UTC")
+    try:
+        parts = {}
+        for dataset, field in (("OCNMFD", "surplus"), ("NDFD", "demand")):
+            # Three days of issues, because each covers 2-14 days ahead and today and tomorrow are needed too.
+            resp = requests.get(
+                f"https://data.elexon.co.uk/bmrs/api/v1/datasets/{dataset}/stream",
+                params={"publishDateTimeFrom": f"{now - pd.Timedelta('3D'):%Y-%m-%dT%H:%MZ}", "publishDateTimeTo": f"{now:%Y-%m-%dT%H:%MZ}"},
+                timeout=30,
+            )
+            resp.raise_for_status()
+            rows = pd.DataFrame(resp.json()).sort_values("publishTime").drop_duplicates("forecastDate", keep="last")
+            parts[field] = pd.Series(rows[field].astype(float).values, index=pd.to_datetime(rows["forecastDate"], utc=True))
+        elexon = pd.DataFrame(parts).dropna()
+    except Exception:
+        logger.exception("Unable to fill OPMR from Elexon")
+        return df
+
+    fill = elexon if now - published > OPMR_MAX_AGE else elexon[~elexon.index.isin(df.index)]
+    if fill.empty:
+        return df
+    logger.warning("NESO OPMR last published %s; %d day(s) taken from Elexon", published, len(fill))
+    rows = pd.DataFrame({
+        "Generator Availability": fill["surplus"] + fill["demand"],
+        "Maximum I/C Import": df["Maximum I/C Import"].iloc[-1],
+        "OPMR total": 0.0,
+        "Constrained Plant": df["Constrained Plant"].mean(),
+        "National Surplus": fill["surplus"],
+    })
+    return pd.concat([df[~df.index.isin(fill.index)], rows]).sort_index()
+
+
 def get_neso_opmr(start=None, end=None):
     """
     Fetch NESO OPMR component fields for each target date.
@@ -409,6 +452,7 @@ def get_neso_opmr(start=None, end=None):
         df["Constrained Plant"] = df["Constrained Plant"].fillna(0)
         df = df.sort_values("Publish Date").drop_duplicates(subset="Date", keep="last")
         df = df.set_index("Date").sort_index()
+        df = fill_opmr_from_elexon(df, df["Publish Date"].max())
         today = pd.Timestamp.now(tz="UTC").normalize()
         df = df[df.index >= today - pd.Timedelta("1d")]
     except Exception:
