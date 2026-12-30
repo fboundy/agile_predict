@@ -523,3 +523,21 @@ same rows and features (`replay.py`, `score.py`). MAE in £/MWh against prices k
 `resid` (the published model before the carry). Rule fixed now, for target days 29 December – 11 January: propose it
 for prod if MAE and RMSE are both lower than `resid` at 1–4 and at 4–8 days, and the 6 cheapest slots cost no more.
 The level correction needs no extra column; it can be scored from the same files.
+
+## 10. NESO's capacity file went stale on 22 December (30 December)
+
+The Daily OPMR file behind `dispatchable_capacity` was last published on 22 December and ends on 5 January. Slots
+beyond it are blank, which the model accepts: a full update with both inputs blank completed on a database copy.
+Elexon's OCNMFD surplus matches NESO's National Surplus (r 0.996, 832 pairs, 20 Oct – 22 Dec) and, with NDFD peak
+demand, rebuilds the input to 14 days (`fill_opmr_from_elexon`). Missing from Elexon: constrained plant, so the
+file's recent mean is used and the rebuilt level is off by about 1.6 GW on average.
+
+Replay of 10 Nov – 29 Dec, same fitted models, only this input changed (21,753 slots):
+
+| capacity input | MAE £/MWh | price change from stored, mean abs |
+|---|---|---|
+| as stored (NESO) | 35.6 | – |
+| rebuilt from Elexon | 35.6 | 0.4 |
+| blank | 36.4 | 2.9 (mean +1.4) |
+
+On dev from 30 December.
