@@ -576,3 +576,17 @@ Look-ahead: rows stored before 20 December hold short-lead weather. That is abou
 **Rule, fixed by the search before the first run:** the first 14 full target days after it, same slots. Propose a
 column for prod only if MAE and RMSE are both below `gas` at 1–4 and at 4–8 days, and the 6 cheapest slots cost no
 more. The `gas` trial and its rule (§9) are unchanged. The two fits add about 5 s to a run.
+
+## 12. French nuclear doesn't earn its place (`analysis/bias_2026_12/fr_nuclear.py`, 30 December)
+
+`fr_nuclear` is the last 3 days' actual output carried forward, not a forecast. ENTSO-E failed to supply it on 10 of
+24 prod runs from 24 to 30 December (HTTP 599 on the one checked). Dev now retries and falls back to the last stored value.
+
+Replay, 10 Nov – 29 Dec, 23,346 slots, input present on 80% (MAE £/MWh): published features 35.4, never in the model
+35.4, same model with the input blanked 34.3. On the `gas` target: 32.2, 32.2 and 31.0. By target day, leaving it
+out changes MAE by +0.17 (95% −0.65 to +0.85).
+
+- Leaving it out costs nothing measurable, so it should go. Wait until the `gas` and continental trials are scored,
+  because both use the published features and removing it now would change them part way.
+- Blanking it only at forecast time looked better still. There is no reason for that to last, so it isn't proposed.
+- Prod keeps losing it now and then; on this evidence that does no harm.
